@@ -20,7 +20,7 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from household_fixture import Household  # noqa: E402
-from browser_checks import fits_viewport, focus_within, forbid_page_eval  # noqa: E402
+from browser_checks import fits_viewport, focus_within, forbid_page_eval, small_targets  # noqa: E402
 
 HOST = "limeos-shell.invalid"
 BASE = f"https://{HOST}"
@@ -31,23 +31,6 @@ PAGES = [
     ("storage", "/storage", "Storage", "Storage"),
     ("alerts", "/alerts", "Alerts", "Alerts"),
 ]
-
-
-def small_targets(page):
-    """Visible controls in the page chrome and content under 44 px tall.
-
-    Controls inside tables, inline links in prose and the support
-    disclosure are exempt. Read through locators (no page eval: the CSP
-    forbids it)."""
-    small = []
-    exempt = "xpath=ancestor::table | ancestor::p | ancestor::*[contains(concat(' ', @class, ' '), ' state-support ') or contains(concat(' ', @class, ' '), ' link-list ')]"
-    for control in page.locator("main button, main a, header button").all():
-        if not control.is_visible() or control.locator(exempt).count():
-            continue
-        height = round(control.bounding_box()["height"])
-        if height < 44:
-            small.append((control.inner_text().strip() or control.get_attribute("aria-label"), height))
-    return small
 
 
 def watch(page, problems):

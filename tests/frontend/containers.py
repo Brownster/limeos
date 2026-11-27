@@ -18,10 +18,13 @@ import re
 import sys
 from pathlib import Path
 
+from urllib.parse import urlsplit
+
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from containers_fixture import ContainersHousehold  # noqa: E402
+from browser_checks import fits_viewport, focus_within, forbid_page_eval, is_focused, small_targets, texts, until  # noqa: E402
 
 HOST = "limeos-containers.invalid"
 BASE = f"https://{HOST}"
@@ -29,6 +32,7 @@ HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
 
 
 def watch(page, problems):
+    forbid_page_eval(page)
     page.on("pageerror", lambda error: problems.append(f"pageerror: {error}"))
     page.on(
         "console",
@@ -39,28 +43,24 @@ def watch(page, problems):
 
 
 def no_overflow(page):
-    return page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    return fits_viewport(page)
 
 
 def names(page):
-    return page.locator("a.container-name").all_inner_texts()
+    return texts(page.locator("a.container-name"))
 
 
 def query(page):
-    return page.evaluate("location.search")
+    search = urlsplit(page.url).query
+    return f"?{search}" if search else ""
 
 
 def focused(locator):
-    return locator.evaluate("element => document.activeElement === element")
+    return is_focused(locator)
 
 
-def until(page, expression, timeout=5000):
-    """Poll an expression with evaluate (wait_for_function needs eval, which the CSP refuses)."""
-    for _ in range(timeout // 50):
-        if page.evaluate(expression):
-            return
-        page.wait_for_timeout(50)
-    raise AssertionError(f"never true: {expression}")
+def job_row_focused(page):
+    return page.locator(".job-row:focus").count() == 1
 
 
 def shot(page, screens, name, full=True):
@@ -133,7 +133,7 @@ def desktop(browser, checks, problems, screens):
     group = page.get_by_role("button", name="Group by stack")
     group.click()
     assert group.get_attribute("aria-pressed") == "true" and query(page) == "?group=stack"
-    headings = page.locator(".group-heading").all_inner_texts()
+    headings = texts(page.locator(".group-heading"))
     assert [h.split("\n")[0].strip() for h in headings] == ["downloads", "media", "Not in a stack"], headings
     assert "3 of 4 running" in headings[1] and "3 of 3 running" in headings[0] and "2 of 4 running" in headings[2], headings
     assert page.locator('th[scope="colgroup"]').count() == 3
@@ -196,7 +196,7 @@ def desktop(browser, checks, problems, screens):
     shot(page, screens, "approve-1440.png", full=False)
     for _ in range(6):
         page.keyboard.press("Tab")
-        assert page.evaluate("!!document.activeElement.closest('dialog')")
+        assert focus_within(page, "dialog[open]")
     fixture.hold_jobs = True
     dialog.get_by_role("button", name="Approve and restart").click()
     dialog.wait_for(state="hidden")
@@ -208,7 +208,7 @@ def desktop(browser, checks, problems, screens):
     page.get_by_role("heading", name="Recent container operations").wait_for()
     assert "Restart · sonarr · 000000000000" in page.locator(".job-row").first.inner_text()
     badge.click()
-    until(page, "document.activeElement.classList.contains('job-row')")
+    until(lambda: job_row_focused(page), page, what="focus on the job row")
     overviews = fixture.overview_calls
     fixture.hold_jobs = False
     page.locator(".job-row").first.get_by_text("succeeded", exact=True).wait_for(timeout=10000)
@@ -289,8 +289,8 @@ def desktop(browser, checks, problems, screens):
     shot(page, screens, "detail-1440.png", full=False)
     page.keyboard.press("Escape")
     drawer.wait_for(state="hidden")
-    until(page, "location.search === ''")
-    until(page, "document.activeElement && document.activeElement.textContent === 'jellyfin'")
+    until(lambda: query(page) == "", page, what="the drawer's query cleared")
+    until(lambda: page.locator(":focus").filter(has_text=re.compile(r"^jellyfin$")).count() == 1, page, what="focus back on jellyfin")
     page.goto(f"{BASE}/containers?container=sonarr")
     drawer = page.get_by_role("dialog", name="sonarr")
     drawer.wait_for()
@@ -298,7 +298,7 @@ def desktop(browser, checks, problems, screens):
     drawer.locator(".detail-jobs li").first.get_by_text("succeeded").wait_for()
     drawer.get_by_role("link", name="Details").first.click()
     drawer.wait_for(state="hidden")
-    until(page, "document.activeElement.classList.contains('job-row')")
+    until(lambda: job_row_focused(page), page, what="focus on the job row")
     page.goto(f"{BASE}/containers?container=no-such-thing")
     page.get_by_text("No container named “no-such-thing” is reported").wait_for()
     page.keyboard.press("Escape")
@@ -339,14 +339,9 @@ def first_load(browser, checks, problems):
     page.close()
 
 
-def small_targets(page):
+def page_small_targets(page):
     """Everything pressable in the page below 44 px high (text inside a paragraph excepted)."""
-    return page.evaluate(
-        """() => [...document.querySelectorAll('main button, main a, main input, main select')]
-          .filter(e => e.getClientRects().length && !e.closest('.state-support, p'))
-          .map(e => [e.textContent.trim() || e.getAttribute('aria-label'), Math.round(e.getBoundingClientRect().height)])
-          .filter(([, h]) => h < 44)"""
-    )
+    return small_targets(page, "main button, main a, main input, main select", exempt=("p", ".state-support"))
 
 
 def mobile(browser, checks, problems, screens):
@@ -354,11 +349,11 @@ def mobile(browser, checks, problems, screens):
     assert page.locator("table.containers-table").count() == 0
     assert page.locator("li.container-card").count() == 11
     assert no_overflow(page)
-    assert not small_targets(page), small_targets(page)
+    assert not page_small_targets(page), page_small_targets(page)
     shot(page, screens, "list-390.png")
     page.get_by_role("button", name="Group by stack").click()
     assert no_overflow(page)
-    assert not small_targets(page), small_targets(page)
+    assert not page_small_targets(page), page_small_targets(page)
     shot(page, screens, "grouped-390.png")
     more = page.get_by_role("button", name="More actions for transmission")
     more.scroll_into_view_if_needed()

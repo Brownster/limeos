@@ -14,19 +14,22 @@ and 390 px. With --screens DIR, also writes the screenshots.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from household_fixture import Household  # noqa: E402
+from browser_checks import fits_viewport, forbid_page_eval, small_targets as shell_small_targets  # noqa: E402
 
 HOST = "limeos-stack-cards.invalid"
 BASE = f"https://{HOST}"
 
 
 def watch(page, problems):
+    forbid_page_eval(page)
     page.on("pageerror", lambda error: problems.append(f"pageerror: {error}"))
     page.on(
         "console",
@@ -47,16 +50,11 @@ def shot(page, screens, name, **options):
 
 
 def no_overflow(page):
-    return page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    return fits_viewport(page)
 
 
 def small_targets(page):
-    return page.evaluate(
-        """() => [...document.querySelectorAll('main button, main a, header button')]
-          .filter(e => e.getClientRects().length && !e.closest('table, .state-support, .link-list, p'))
-          .map(e => [e.textContent.trim() || e.getAttribute('aria-label'), Math.round(e.getBoundingClientRect().height)])
-          .filter(([, h]) => h < 44)"""
-    )
+    return shell_small_targets(page)
 
 
 def admin_checks(browser, checks, problems, screens):
@@ -81,13 +79,13 @@ def admin_checks(browser, checks, problems, screens):
     visible = media.inner_text()
     assert "container:" not in visible and "sha256:" not in visible and "000000000001" not in visible, visible
     link = media.get_by_role("link", name="jellyfin", exact=False)
-    assert link.get_attribute("href") == "/containers?search=jellyfin"
+    assert link.get_attribute("href") == "/containers?container=jellyfin"  # opens its detail drawer (app/links.ts)
     bar = media.get_by_role("progressbar", name="media: service containers running")
     assert bar.get_attribute("aria-valuetext") == "3 of 4 running"
     summary = page.get_by_role("group", name="Stacks summary")
     assert "5 / 6" in summary.inner_text() and "1 unhealthy" in summary.inner_text()
     refresh = panel.get_by_role("button", name="Refresh stacks", exact=True)
-    assert refresh.evaluate("e => e.classList.contains('quiet')"), "Refresh stacks should be a quiet button"
+    expect(refresh, "Refresh stacks should be a quiet button").to_have_class(re.compile(r"\bquiet\b"))
     checks.append("cards: status, running of total, containers by name with Containers links, quiet refresh")
     shot(page, screens, "stacks-1440.png", full_page=True)
 
