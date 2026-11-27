@@ -1,8 +1,6 @@
 import type {
   Freshness,
   Overview,
-  Resource,
-  ResourceKind,
 } from "../../contracts/generated/types";
 export function percent(value: number | null): string {
   return value === null || !Number.isFinite(value)
@@ -20,15 +18,6 @@ export function stale(source: Freshness, at = Date.now() / 1000): boolean {
     source.sampled_at === null ||
     at - source.sampled_at > source.max_age_seconds
   );
-}
-export function page(
-  resources: Resource[],
-  kind: ResourceKind | undefined,
-  offset: number,
-): Resource[] {
-  return resources
-    .filter((r) => kind === undefined || r.kind === kind)
-    .slice(offset, offset + 20);
 }
 export function partial(value: Overview, at = Date.now() / 1000): boolean {
   return (

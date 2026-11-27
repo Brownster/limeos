@@ -7,6 +7,7 @@
  * - unknown is said, never rendered as zero.
  */
 import type { Freshness, Overview, Resource } from "../../../contracts/generated/types";
+import { containerHref, stackHref } from "../app/links.ts";
 
 export type MetricTone = "success" | "warning" | "danger" | "neutral";
 export type MetricKey = "cpu" | "memory" | "disk" | "temperature";
@@ -122,11 +123,11 @@ export function healthSummary(overview: Overview | null, now: number, readFailed
   for (const r of overview.resources) {
     if (r.status === "missing") {
       const storage = r.kind === "disk" || r.kind === "partition" || r.kind === "pool";
-      issues.push({ id: `missing:${r.id}`, tone: storage ? "danger" : "warning", path: storage ? "/storage" : r.kind === "stack" ? "/stacks" : "/containers", label: `${r.name} (${r.kind}) is missing` });
+      issues.push({ id: `missing:${r.id}`, tone: storage ? "danger" : "warning", path: storage ? "/storage" : r.kind === "stack" ? stackHref(r.name) : containerHref(r.name), label: `${r.name} (${r.kind}) is missing` });
     } else if (r.kind === "container" && containerUnhealthy(r)) {
-      issues.push({ id: `container:${r.id}`, tone: "warning", path: "/containers", label: `${r.name} is ${r.health === "unhealthy" ? "unhealthy" : r.status}` });
+      issues.push({ id: `container:${r.id}`, tone: "warning", path: containerHref(r.name), label: `${r.name} is ${r.health === "unhealthy" ? "unhealthy" : r.status}` });
     } else if (r.kind === "stack" && r.status === "degraded") {
-      issues.push({ id: `stack:${r.id}`, tone: "warning", path: "/stacks", label: `${r.name} stack is only partly running` });
+      issues.push({ id: `stack:${r.id}`, tone: "warning", path: stackHref(r.name), label: `${r.name} stack is only partly running` });
     } else if (r.status === "ambiguous") {
       issues.push({ id: `ambiguous:${r.id}`, tone: "warning", path: "/storage", label: `${r.name} can't be identified uniquely` });
     }

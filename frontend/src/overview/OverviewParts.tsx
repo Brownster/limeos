@@ -1,6 +1,7 @@
 /** The Overview's building blocks: health banner, metric cards, workloads, checks. */
 import type { Freshness, HostMetrics, Overview } from "../../../contracts/generated/types";
 import { Link } from "../app/router";
+import { containerHref } from "../app/links";
 import { Icon, type IconName } from "../ui/icons";
 import { Badge, Card, CardTitle, MetricBar, Stat, StatusBadge, type Tone } from "../ui/primitives";
 import { formatCelsius, formatDuration, formatLoad, formatPercent } from "../ui/format";
@@ -119,9 +120,11 @@ export function Workloads({ value, dockerStale }: { value: Overview; dockerStale
           <ul>
             {attention.slice(0, 5).map((r) => (
               <li key={r.id}>
-                <span className="attention-name">{r.name}</span>
-                {r.parent?.startsWith("stack:") && <span className="attention-stack">{r.parent.slice(6)}</span>}
-                <StatusBadge tone={containerUnhealthy(r) ? "danger" : "warning"} label={r.health === "unhealthy" ? "unhealthy" : r.status} />
+                <Link to={containerHref(r.name)} className="attention-link">
+                  <span className="attention-name">{r.name}</span>
+                  {r.parent?.startsWith("stack:") && <span className="attention-stack">{r.parent.slice(6)}</span>}
+                  <StatusBadge tone={containerUnhealthy(r) ? "danger" : "warning"} label={r.health === "unhealthy" ? "unhealthy" : r.status} />
+                </Link>
               </li>
             ))}
           </ul>

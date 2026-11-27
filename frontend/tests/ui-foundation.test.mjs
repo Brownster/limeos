@@ -4,6 +4,8 @@ import { parseRoute, navRoutes, documentTitle, routes } from "../src/app/routes.
 import { liveState, pollNeeded, STREAM_GRACE_SECONDS } from "../src/app/live-status.ts";
 import { healthSummary, metricTone, metricBarValue, workloadCounts, thresholds } from "../src/overview/overview-model.ts";
 import { describeError } from "../src/ui/error-copy.ts";
+import { containerHref, stackAnchor, stackHref } from "../src/app/links.ts";
+import { parseView } from "../src/containers/container-model.ts";
 import { formatBytes, formatDuration, formatPercent, formatCelsius, formatAge, formatLoad } from "../src/ui/format.ts";
 import { seriesPaths, summarize, domainFor, nearestIndex, timeSpan, xFor, yFor, axisTimes } from "../src/overview/chart-model.ts";
 
@@ -90,12 +92,13 @@ test("health: attention and critical, with stale data still saying so", () => {
   assert.equal(hot.issues[0].label, "Temperature is very high: 81.0 °C");
   const unhealthy = healthSummary(overview({ resources: [resource({ name: "transmission", health: "unhealthy" })] }), NOW);
   assert.equal(unhealthy.state, "attention");
-  assert.equal(unhealthy.issues[0].path, "/containers");
+  assert.equal(unhealthy.issues[0].path, "/containers?container=transmission");
   const missing = healthSummary(overview({ resources: [resource({ kind: "partition", name: "sda1", status: "missing", source: "storage" })] }), NOW);
   assert.equal(missing.state, "critical");
   assert.equal(missing.issues[0].path, "/storage");
   const degraded = healthSummary(overview({ resources: [resource({ kind: "stack", name: "media", status: "degraded" })] }), NOW);
   assert.equal(degraded.issues[0].label, "media stack is only partly running");
+  assert.equal(degraded.issues[0].path, "/stacks#stack-media");
   const both = healthSummary(overview({ generated_at: NOW - 600, resources: [resource({ name: "a", status: "restarting" })] }), NOW);
   assert.equal(both.state, "attention");
   assert.match(both.detail, /may be more/);
@@ -181,4 +184,13 @@ test("chart summaries, domains and the nearest sample", () => {
   assert.equal(nearestIndex(points, -2, { from: 0, to: 400 }), 0);
   assert.equal(nearestIndex([], 0.5, { from: 0, to: 1 }), null);
   assert.deepEqual(axisTimes({ from: 0, to: 100 }), [0, 50, 100]);
+});
+
+test("cross-page links: one spelling, read by the Containers page", () => {
+  assert.equal(containerHref("media web/1"), "/containers?container=media%20web%2F1");
+  assert.equal(parseView(containerHref("media web/1").split("?")[1]).detail, "media web/1");
+  assert.equal(parseView("search=sonarr").query, "sonarr"); // the earlier member-link spelling still filters
+  assert.equal(parseView("q=radarr&search=sonarr").query, "radarr");
+  assert.equal(stackAnchor("my stack.v2"), "stack-my-stack-v2");
+  assert.equal(stackHref("media"), "/stacks#stack-media");
 });

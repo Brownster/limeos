@@ -9,6 +9,7 @@
 import { useEffect, useId, useState, type MouseEvent } from "react";
 import type { ContainerAction } from "../../../contracts/generated/types";
 import { Link } from "../app/router";
+import { containerHref, stackHref } from "../app/links";
 import { Icon } from "../ui/icons";
 import { MetricBar, StatusBadge, type Tone } from "../ui/primitives";
 import { formatPercent } from "../ui/format";
@@ -64,7 +65,7 @@ export interface RowHandlers {
   onShowOperation: (id: string) => void;
 }
 
-const detailHref = (row: Row) => `/containers?container=${encodeURIComponent(row.name)}`;
+const detailHref = (row: Row) => containerHref(row.name);
 const actionIcon: Record<ContainerAction, ContainerIconName> = { start: "play", stop: "square", restart: "rotate" };
 
 function NameLink({ row, handlers, id }: { row: Row; handlers: RowHandlers; id: string }) {
@@ -205,7 +206,7 @@ function GroupHeading({ group, as: Tag }: { group: Group; as: "span" | "h3" }) {
     <Tag className="group-heading">
       <span className="group-name">
         <CIcon name="layers" size={14} />
-        {group.stack ? <Link to="/stacks" title={`Stack ${group.stack} on the Stacks page`}>{group.label}</Link> : group.label}
+        {group.stack ? <Link to={stackHref(group.stack)} title={`Stack ${group.stack} on the Stacks page`}>{group.label}</Link> : group.label}
       </span>
       <span className={group.running === group.total ? "group-count tone-text-success" : group.running === 0 ? "group-count dim" : "group-count tone-text-warning"}>
         {groupSummary(group)}

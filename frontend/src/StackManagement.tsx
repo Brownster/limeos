@@ -9,6 +9,7 @@ import {
   RECENT_JOB_SECONDS, serviceRows, sourceWord, stackSummary, unhealthyCount,
 } from "./stacks/stack-model";
 import { Link } from "./app/router";
+import { containerHref } from "./app/links";
 import { formatClock } from "./ui/format";
 import { Icon } from "./ui/icons";
 import { MetricBar, StateMessage } from "./ui/primitives";
@@ -16,7 +17,7 @@ import { MetricBar, StateMessage } from "./ui/primitives";
 /** Whole-stack lifecycle controls are mounted only for an authenticated session. */
 export interface StackOperations { csrf: string; revision: number; changed: () => void; expired: () => void; admin?: boolean }
 const noop = () => {};
-const containerPath = (name: string) => `/containers?search=${encodeURIComponent(name)}`;
+const containerPath = containerHref;
 
 /**
  * The Stacks page body. `value` is the strict stack inventory; `resources`
@@ -37,6 +38,18 @@ export function StackManagement({ value, loading = false, stale = false, error =
   const unknown = value ? inventoryUnknown(value, stale) : null;
   const observed = observedStacks(resources, live);
   const showObserved = observed.length > 0 && !denied && (down || (!value && !!error));
+  // A link to one stack (/stacks#stack-<project>, see app/links.ts): once its
+  // card is drawn, bring it into view and focus it, once per arrival.
+  const arrived = useRef("");
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+    if (!hash.startsWith("stack-") || arrived.current === hash) return;
+    const card = document.getElementById(hash);
+    if (!card) return;
+    arrived.current = hash;
+    card.scrollIntoView({ block: "start" });
+    card.focus({ preventScroll: true });
+  });
   return <section aria-labelledby="stack-management-heading" aria-busy={loading} className="stack-management">
     <header className="stack-toolbar">
       <div className="stack-toolbar-text">

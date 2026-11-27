@@ -8,7 +8,8 @@ import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
-function subscribe(listener: () => void) {
+/** Called on every in-app navigation and on Back/Forward (including query-only changes). */
+export function subscribe(listener: () => void) {
   listeners.add(listener);
   window.addEventListener("popstate", listener);
   return () => {
@@ -21,8 +22,10 @@ export function usePathname(): string {
   return useSyncExternalStore(subscribe, () => window.location.pathname, () => "/");
 }
 
+const here = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
 export function navigate(to: string, { replace = false } = {}) {
-  if (to === window.location.pathname) return;
+  if (to === here()) return;
   if (replace) window.history.replaceState(null, "", to);
   else window.history.pushState(null, "", to);
   notify();

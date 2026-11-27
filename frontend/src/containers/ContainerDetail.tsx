@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ContainerAction, ContainerStorageConsumer, RestartJob } from "../../../contracts/generated/types";
 import { ApiError, request } from "../api";
 import { Link } from "../app/router";
+import { stackHref } from "../app/links";
 import { containFocus } from "../operation-ui";
 import { Icon } from "../ui/icons";
 import { MetricBar, StateMessage, StatusBadge } from "../ui/primitives";
@@ -169,7 +170,7 @@ export function ContainerDetail({ name, row, docker, now, jobs, canManage, canRe
             <h3 id="detail-identity">Identity</h3>
             <dl className="detail-facts">
               <dt>Stack</dt>
-              <dd>{row.stack ? <Link to="/stacks">{row.stack}</Link> : "Not in a stack"}</dd>
+              <dd>{row.stack ? <Link to={stackHref(row.stack)}>{row.stack}</Link> : "Not in a stack"}</dd>
               <dt>Image</dt>
               <dd>
                 {row.image.kind === "reference" ? (

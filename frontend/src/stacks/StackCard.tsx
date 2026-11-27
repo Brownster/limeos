@@ -8,6 +8,7 @@ import type { Resource, StackJob, StackReceipt } from "../../../contracts/genera
 import type { FileStatus, OtherProject, StackView } from "../stack-inventory-client";
 import { StackActions, StackJobStrip } from "../StackActions";
 import { Link } from "../app/router";
+import { containerHref, stackAnchor } from "../app/links";
 import { Badge, MetricBar, StatusBadge, type Tone } from "../ui/primitives";
 import { CopyValue } from "../ui/copy";
 import { Icon } from "../ui/icons";
@@ -19,7 +20,7 @@ import {
 export interface CardOperations { csrf: string; changed: () => void }
 
 const barTone = (tone: Tone): Tone => (tone === "success" || tone === "warning" || tone === "danger" ? tone : "neutral");
-const containerPath = (name: string) => `/containers?search=${encodeURIComponent(name)}`;
+const containerPath = containerHref;
 /** "24 Nov 2026, 06:12" in the viewer's locale; the raw value when it isn't a date. */
 const startedWords = (value: string) => {
   const at = Date.parse(value);
@@ -157,7 +158,7 @@ export function StackCard({ stack, unknown, index, live, omitted, job, receipt, 
   const sentence = countsSentence(counts, previous);
   const busy = !!job && ["queued", "running", "verifying", "needs_intervention"].includes(job.state);
   return (
-    <article className={`stack-card tone-${unhealthy > 0 && status.tone === "success" ? "warning" : status.tone}`} aria-label={`Stack ${stack.stack}`}>
+    <article id={stackAnchor(stack.project)} tabIndex={-1} className={`stack-card tone-${unhealthy > 0 && status.tone === "success" ? "warning" : status.tone}`} aria-label={`Stack ${stack.stack}`}>
       <header className="stack-card-head">
         <div className="stack-card-name">
           <h3><Icon name="stacks" size={16} className="tone-accent" />{stack.stack}</h3>
@@ -220,7 +221,7 @@ export function OtherProjectCard({ row, index, live, previous }: { row: OtherPro
 export function ObservedStackCard({ stack }: { stack: ObservedStack }) {
   const percent = stack.total > 0 && stack.status.key !== "unknown" ? (stack.running / stack.total) * 100 : null;
   return (
-    <article className={`stack-card observed tone-${stack.unhealthy > 0 && stack.status.tone === "success" ? "warning" : stack.status.tone}`} aria-label={`Observed stack ${stack.name}`}>
+    <article id={stackAnchor(stack.name)} tabIndex={-1} className={`stack-card observed tone-${stack.unhealthy > 0 && stack.status.tone === "success" ? "warning" : stack.status.tone}`} aria-label={`Observed stack ${stack.name}`}>
       <header className="stack-card-head">
         <div className="stack-card-name">
           <h4><Icon name="stacks" size={16} className="tone-accent" />{stack.name}</h4>

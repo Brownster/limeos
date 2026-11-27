@@ -152,7 +152,7 @@ test("cards name containers, keep IDs in the disclosure and link to the Containe
   const resources = [resource({ id: id(0), name: "media-web-1" }), resource({ id: id(1), name: "media-web-2", status: "exited" })];
   const sources = [{ source: "docker", state: "fresh", sampled_at: NOW - 3, max_age_seconds: 90, warnings: [] }];
   const html = renderToStaticMarkup(React.createElement(StackManagement, { value, refresh() {}, resources, sources, now: NOW }));
-  assert.match(html, /href="\/containers\?search=media-web-1"/);
+  assert.match(html, /href="\/containers\?container=media-web-1"/);
   assert.match(html, /Partly running/);
   const card = html.slice(html.indexOf('aria-label="Stack media"'), html.indexOf("<details"));
   assert.doesNotMatch(card, /0{64}|sha256:/, "IDs and digests stay behind the disclosure");

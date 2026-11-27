@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { percent, partial, page } from "../src/model.ts";
+import { percent, partial } from "../src/model.ts";
 import { api, ApiError } from "../src/api.ts";
 
 const require = createRequire(import.meta.url);
@@ -28,10 +28,6 @@ function moduleCode(source) {
       JSON.stringify(pathToFileURL(require.resolve("react")).href),
     );
 }
-// ContainerActions (row controls and dialogs) is rendered only for managers;
-// these tests render ResourceTable without lifecycle controls, so a stub
-// stands in for it and its component tree.
-const actionsURL = `data:text/javascript,${encodeURIComponent("export const ContainerActions = () => null;")}`;
 const source = await readFile(
   new URL("../src/ObservationView.tsx", import.meta.url),
   "utf8",
@@ -45,9 +41,8 @@ code = code
   .replace(
     '"./model"',
     JSON.stringify(new URL("../src/model.ts", import.meta.url).href),
-  )
-  .replace('"./ContainerActions"', JSON.stringify(actionsURL));
-const { PartialNotice, SourceList, ResourceTable, HistoryTable } = await import(
+  );
+const { SourceList, HistoryTable } = await import(
   `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
 );
 const resource = {
@@ -83,24 +78,16 @@ const overview = {
 };
 
 test("missing evidence is never displayed as zero or a complete inventory", () => {
-  // The old single ObservationView became PartialNotice, SourceList and
-  // ResourceTable (Overview, Containers and Storage pages); host metrics moved
-  // to the Overview cards, whose "Unknown" is covered in overview-model.test.
-  const html = renderToStaticMarkup(
-    React.createElement(React.Fragment, null,
-      React.createElement(PartialNotice, { value: overview }),
-      React.createElement(SourceList, { value: overview }),
-      React.createElement(ResourceTable, { items: [resource] }),
-    ),
-  );
-  assert.match(html, /incomplete or out of date/);
+  // Sources stay visible with their state and warnings. Containers and
+  // storage have their own models and tests (containers.test, storage-page.test);
+  // the Overview's "Unknown" metrics are covered in ui-foundation.test.
+  const html = renderToStaticMarkup(React.createElement(SourceList, { value: overview }));
   assert.match(html, /unavailable/);
-  assert.match(html, /missing/);
   assert.match(html, /Read failed/);
-  assert.match(html, /&lt;script&gt;/);
-  assert.doesNotMatch(html, /<script>/);
-  const container = { ...resource, kind: "container", id: "container:x", image: "img", source: "docker", status: "running" };
-  assert.match(renderToStaticMarkup(React.createElement(ResourceTable, { items: [container] })), /CPU Unknown · memory Unknown/);
+  assert.match(html, /freshness limit/);
+  const named = renderToStaticMarkup(React.createElement(SourceList, { value: { ...overview, sources: [{ ...overview.sources[0], warnings: ["<script>alert(1)</script>"] }] } }));
+  assert.match(named, /&lt;script&gt;/);
+  assert.doesNotMatch(named, /<script>/);
 });
 test("pagination, stale timestamps and legitimate zero metrics remain distinct", () => {
   assert.equal(percent(null), "Unknown");
@@ -123,12 +110,6 @@ test("pagination, stale timestamps and legitimate zero metrics remain distinct",
     ),
     true,
   );
-  const resources = Array.from({ length: 25 }, (_, i) => ({
-    ...resource,
-    id: String(i),
-  }));
-  assert.equal(page(resources, "partition", 20).length, 5);
-  assert.equal(page(resources, "container", 0).length, 0);
 });
 test("history explicitly preserves the separate legacy view", () => {
   const history = {
@@ -145,7 +126,6 @@ test("history explicitly preserves the separate legacy view", () => {
   assert.match(html, /0\.0%/);
   assert.match(html, /Unknown/);
   assert.match(html, /41\.3 °C|41\.2 °C/);
-  assert.match(renderToStaticMarkup(React.createElement(ResourceTable, { items: [] })), /No resources in this view/);
 });
 test("inventory requests use bounded pagination and propagate server details", async () => {
   const original = globalThis.fetch;

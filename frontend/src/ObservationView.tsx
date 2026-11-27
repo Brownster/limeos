@@ -1,20 +1,6 @@
-import type {
-  Overview,
-  Resource,
-  MetricHistory,
-} from "../../contracts/generated/types";
-import { percent, sampled, stale, partial } from "./model";
-import { ContainerActions } from "./ContainerActions";
-
-/** Said whenever any source is stale, unavailable or warns, or a resource is missing. */
-export function PartialNotice({ value }: { value: Overview }) {
-  return partial(value) ? (
-    <p className="notice" role="status">
-      Some observations are incomplete or out of date. Check the source
-      details below.
-    </p>
-  ) : null;
-}
+/** Observation sources and the history numbers, shared by the Overview. */
+import type { Overview, MetricHistory } from "../../contracts/generated/types";
+import { percent, sampled, stale } from "./model";
 
 export function SourceList({ value }: { value: Overview }) {
   return (
@@ -40,76 +26,6 @@ export function SourceList({ value }: { value: Overview }) {
       ))}
       {value.sources.length === 0 && <p>No observation sources reported yet.</p>}
     </section>
-  );
-}
-
-/** The observed-resources table, with container lifecycle controls for managers. */
-export function ResourceTable({
-  items,
-  csrf = "",
-  canManage = false,
-  changed = () => {},
-  caption = "Observed resources",
-  empty = "No resources in this view. Source availability is shown on the Overview.",
-}: {
-  items: Resource[];
-  csrf?: string;
-  canManage?: boolean;
-  changed?: () => void;
-  caption?: string;
-  empty?: string;
-}) {
-  return (
-    <div className="table-wrap">
-      <table className="resource-table">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Resource</th>
-            <th scope="col">Status</th>
-            <th scope="col">Details</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((r) => (
-            <tr key={r.id}>
-              <th scope="row">
-                {r.name}
-                <small>{r.kind}</small>
-              </th>
-              <td>
-                <span
-                  className={`badge ${["missing", "degraded", "dead"].includes(r.status) ? "warning" : ["running", "mounted"].includes(r.status) ? "ok" : ""}`}
-                >
-                  {r.status}
-                </span>
-                {r.health && <small className={r.health === "unhealthy" ? "tone-text-danger" : undefined}>{r.health}</small>}
-              </td>
-              <td>
-                {r.image ?? r.mountpoint ?? r.filesystem ?? "—"}
-                <small>
-                  {r.identity ?? r.id}
-                  {r.kind === "container" &&
-                    ` · CPU ${percent(r.cpu_percent)} · memory ${percent(r.memory_percent)}`}
-                </small>
-                {r.kind === "container" && canManage && (
-                  <ContainerActions
-                    resource={r}
-                    csrf={csrf}
-                    changed={changed}
-                  />
-                )}
-              </td>
-            </tr>
-          ))}
-          {items.length === 0 && (
-            <tr>
-              <td colSpan={3}>{empty}</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </div>
   );
 }
 

@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ContainerAction } from "../../../contracts/generated/types";
 import { useOverview } from "../app/overview-data";
+import { subscribe } from "../app/router";
+import { containerHref } from "../app/links";
 import { PageHeader, StateMessage } from "../ui/primitives";
 import { formatAge, formatClock } from "../ui/format";
 import {
@@ -38,11 +40,11 @@ function useView(): [ViewState, (patch: Partial<ViewState>) => void] {
     const search = serializeView(view);
     if (search !== window.location.search) window.history.replaceState(window.history.state, "", `/containers${search}${window.location.hash}`);
   }, [view]);
-  useEffect(() => {
-    const pop = () => setView(parseView(window.location.search));
-    window.addEventListener("popstate", pop);
-    return () => window.removeEventListener("popstate", pop);
-  }, []);
+  useEffect(() =>
+    // Back/Forward and in-app links to /containers?… while the page is open.
+    subscribe(() => {
+      if (window.location.pathname === "/containers") setView(parseView(window.location.search));
+    }), []);
   return [view, update];
 }
 
@@ -110,7 +112,7 @@ export function ContainersPage({ session, expired }: PageProps) {
   const filtered = view.filter !== "all" || view.query.trim() !== "";
 
   const fallbackFor = (row: Row) => () =>
-    document.querySelector<HTMLElement>(`a.container-name[href="/containers?container=${CSS.escape(encodeURIComponent(row.name))}"]`) ??
+    document.querySelector<HTMLElement>(`a.container-name[href="${CSS.escape(containerHref(row.name))}"]`) ??
     document.querySelector<HTMLElement>("[data-page-title]");
 
   const handlers: RowHandlers = {

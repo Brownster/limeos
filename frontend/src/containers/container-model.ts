@@ -43,12 +43,13 @@ export const DEFAULT_VIEW: ViewState = { filter: "all", query: "", group: false,
 const filterIds = new Set<string>(FILTERS.map((f) => f.id));
 const sortIds = new Set<string>(SORTS.map((s) => s.id));
 
-/** Reads `?filter=&q=&group=stack&sort=&container=`; unknown values fall back to the defaults. */
+/** Reads `?filter=&q=&group=stack&sort=&container=` (`search=` is read as `q`); unknown values fall back to the defaults. */
 export function parseView(search: string): ViewState {
   const params = new URLSearchParams(search);
   const filter = params.get("filter") ?? "";
   const sort = params.get("sort") ?? "";
-  const query = (params.get("q") ?? "").slice(0, SEARCH_MAX);
+  // `search` is an alias of `q` (an earlier spelling of the stack-member link).
+  const query = (params.get("q") ?? params.get("search") ?? "").slice(0, SEARCH_MAX);
   const detail = params.get("container");
   return {
     filter: filterIds.has(filter) ? (filter as Filter) : "all",

@@ -38,6 +38,8 @@ function App() {
   useEffect(() => {
     if (previous.current === pathname) return;
     previous.current = pathname;
+    // A link to a part of a page (#…) is focused by that page once drawn.
+    if (window.location.hash) return;
     window.scrollTo(0, 0);
     const frame = window.requestAnimationFrame(() => {
       document.querySelector<HTMLElement>("[data-page-title]")?.focus({ preventScroll: true });

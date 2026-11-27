@@ -213,19 +213,25 @@
   color: var(--dim);
 }
 .attention-list ul { margin: 0; padding: 0; list-style: none; }
-.attention-list li {
+.attention-link {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 36px;
+  min-height: var(--touch);
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: inherit;
   font-size: var(--text-sm);
+  text-decoration: none;
 }
+.attention-link:hover { background: var(--surface-2); }
 .attention-name { font-weight: 600; overflow-wrap: anywhere; }
 .attention-stack {
   font: var(--text-xs) var(--font-mono);
   color: var(--dim);
 }
-.attention-list .ui-badge { margin-left: auto; }
+.attention-link .ui-badge { margin-left: auto; }
 
 /* History */
 .section-head {
