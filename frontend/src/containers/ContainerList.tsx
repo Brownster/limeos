@@ -15,7 +15,7 @@ import { MetricBar, StatusBadge, type Tone } from "../ui/primitives";
 import { formatPercent } from "../ui/format";
 import { metricBarValue, metricTone, toneWord } from "../overview/overview-model";
 import { ActionMenu, type MenuItem } from "./ActionMenu";
-import { actionLabel, actionStates, imageLabel, jobBadge, primaryAction, type Group, type Row } from "./container-model";
+import { actionLabel, actionStates, imageLabel, jobBadge, primaryAction, type Group, type Row, STOPPED_EXPLANATION } from "./container-model";
 import { CIcon, type ContainerIconName } from "./icons";
 
 export const TABLE_QUERY = "(min-width: 1280px)";
@@ -32,17 +32,23 @@ export function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-export function statusCue(row: Pick<Row, "resource" | "attention">): { label: string; tone: Tone } {
+/**
+ * The status pill. When Docker's readings are not current (`current` false)
+ * the state is the last known one: drawn neutral, never in a status colour.
+ */
+export function statusCue(row: Pick<Row, "resource" | "attention">, current = true): { label: string; tone: Tone } {
   const status = row.resource.status;
-  switch (status) {
-    case "running": return { label: "running", tone: "success" };
-    case "paused": return { label: "paused", tone: "info" };
-    case "restarting": return { label: "restarting", tone: "warning" };
-    case "dead":
-    case "missing": return { label: status, tone: "danger" };
-    case "exited": return { label: "exited", tone: row.attention ? "warning" : "neutral" };
-    default: return { label: status || "unknown", tone: "neutral" };
-  }
+  const cue = ((): { label: string; tone: Tone } => {
+    switch (status) {
+      case "running": return { label: "running", tone: "success" };
+      case "paused": return { label: "paused", tone: "info" };
+      case "restarting": return { label: "restarting", tone: "warning" };
+      case "dead":
+      case "missing": return { label: status, tone: "danger" };
+      default: return { label: status || "unknown", tone: "neutral" };
+    }
+  })();
+  return current ? cue : { label: `${cue.label} (last known)`, tone: "neutral" };
 }
 
 export function healthCue(health: string | null): { label: string; tone: Tone; icon: ContainerIconName | null } {
@@ -124,10 +130,11 @@ function Metric({ label, metric, value, current, name, running }: { label: strin
 
 function Notes({ row, handlers }: { row: Row; handlers: RowHandlers }) {
   const badge = jobBadge(row.job, handlers.now);
-  if (!row.attention && !badge) return null;
+  if (!row.attention && !row.note && !badge) return null;
   return (
     <div className="row-notes">
       {row.attention && <span className="row-attention"><Icon name="warning" size={13} />{row.attention}</span>}
+      {row.note && <span className="row-note" title={STOPPED_EXPLANATION}><Icon name="info" size={13} />{row.note}<span className="sr-only">. {STOPPED_EXPLANATION}</span></span>}
       {badge && row.job && (
         <a className={`row-job tone-text-${badge.tone}`} href={`#operations-heading`}
           onClick={(event) => { event.preventDefault(); handlers.onShowOperation(row.job!.id); }}>
@@ -177,7 +184,7 @@ export function RowActions({ row, handlers, describedBy, compact }: { row: Row; 
 
 function TableRow({ row, handlers }: { row: Row; handlers: RowHandlers }) {
   const id = useId();
-  const status = statusCue(row);
+  const status = statusCue(row, handlers.current);
   return (
     <tr className={row.attention ? "attention-row" : undefined}>
       <th scope="row">
@@ -249,7 +256,7 @@ export function ContainerTable({ groups, grouped, handlers, caption }: { groups:
 
 function Card({ row, handlers }: { row: Row; handlers: RowHandlers }) {
   const id = useId();
-  const status = statusCue(row);
+  const status = statusCue(row, handlers.current);
   return (
     <li className={row.attention ? "container-card attention-row" : "container-card"}>
       <div className="card-top">

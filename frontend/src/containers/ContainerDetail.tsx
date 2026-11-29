@@ -17,7 +17,7 @@ import { MetricBar, StateMessage, StatusBadge } from "../ui/primitives";
 import { formatAge, formatClock, formatPercent } from "../ui/format";
 import { metricBarValue, metricTone, toneWord } from "../overview/overview-model";
 import { containerClient } from "./container-client";
-import { actionStates, containerId, jobBadge, STARTABLE, type DockerSource, type Row } from "./container-model";
+import { actionStates, containerId, jobBadge, STARTABLE, type DockerSource, type Row, STOPPED_EXPLANATION } from "./container-model";
 import { CopyButton } from "./CopyButton";
 import { CIcon } from "./icons";
 import { healthCue, statusCue } from "./ContainerList";
@@ -103,7 +103,7 @@ export function ContainerDetail({ name, row, docker, now, jobs, canManage, canRe
   }, [open, resourceId, loadMounts]);
 
   const current = docker.state === "fresh";
-  const status = row ? statusCue(row) : null;
+  const status = row ? statusCue(row, current) : null;
   const health = row ? healthCue(row.resource.health) : null;
   const badge = row ? jobBadge(row.job, now) : null;
   const ready = mounts.state === "ready" ? mounts : null;
@@ -135,6 +135,9 @@ export function ContainerDetail({ name, row, docker, now, jobs, canManage, canRe
         <div className="drawer-body">
           {row.attention && (
             <p className="detail-attention"><Icon name="warning" size={16} /><span><strong>Needs attention:</strong> {row.attention}.</span></p>
+          )}
+          {row.note && (
+            <p className="detail-note"><Icon name="info" size={16} /><span><strong>{row.note}.</strong> {STOPPED_EXPLANATION}</span></p>
           )}
           {canManage && (
             <div className="detail-actions" role="group" aria-label={`Actions for ${row.name}`}>

@@ -52,7 +52,7 @@ class ContainersHousehold(Household):
         return next(c for c in self.containers if c["id"] == identifier)
 
     def overview(self):
-        value = household_overview(stale_docker=self.stale_docker)
+        value = household_overview(stale_docker=self.stale_docker, stale_host=self.stale_host, docker_warnings=self.docker_warnings)
         others = [r for r in value["resources"] if r["kind"] != "container"]
         # A stale source keeps its last readings; the UI must not show them as current.
         value["resources"] = json.loads(json.dumps(self.containers)) + others

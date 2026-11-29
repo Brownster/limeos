@@ -106,25 +106,52 @@ test("health: attention and critical, with stale data still saying so", () => {
   assert.equal(healthSummary(overview({ resources: [resource({ name: "lidarr", status: "exited" })] }), NOW).state, "healthy");
 });
 
-test("workload counts from resources", () => {
+test("workload counts from resources, by the Containers page's rules", () => {
   const counts = workloadCounts([
     resource({ name: "a" }), resource({ name: "b", health: "unhealthy" }), resource({ name: "c", status: "exited" }),
     resource({ name: "d", status: "dead" }), resource({ name: "e", status: "paused" }),
     resource({ kind: "stack", name: "s1", status: "running" }), resource({ kind: "stack", name: "s2", status: "degraded" }),
     resource({ kind: "stack", name: "s3", status: "stopped" }), resource({ kind: "disk", name: "sda", status: "unmounted" }),
   ]);
-  // Stopped is "not running", and attention follows the Containers page's rule.
-  assert.deepEqual(counts, { containers: { total: 5, running: 2, stopped: 3, attention: 2 }, stacks: { total: 3, running: 1, partial: 1, stopped: 1 } });
-  assert.deepEqual(workloadCounts([]), { containers: { total: 0, running: 0, stopped: 0, attention: 0 }, stacks: { total: 0, running: 0, partial: 0, stopped: 0 } });
-  // An exited member beside running siblings needs attention; a wholly stopped stack does not.
+  // Stopped is exited/created only; dead is attention, paused is "other".
+  assert.deepEqual(counts, { containers: { total: 5, running: 2, stopped: 1, attention: 2, other: 1 }, stacks: { total: 3, running: 1, partial: 1, stopped: 1 } });
+  assert.deepEqual(workloadCounts([]), { containers: { total: 0, running: 0, stopped: 0, attention: 0, other: 0 }, stacks: { total: 0, running: 0, partial: 0, stopped: 0 } });
+  // An exited member beside running siblings is not attention and raises no banner.
   const stack = (name, status) => resource({ name, status, parent: "stack:media" });
-  assert.equal(workloadCounts([stack("a", "running"), stack("b", "exited")]).containers.attention, 1);
-  assert.equal(workloadCounts([stack("a", "exited"), stack("b", "exited")]).containers.attention, 0);
-  const lidarr = healthSummary(overview({ resources: [stack("jellyfin", "running"), stack("lidarr", "exited")] }), NOW);
-  assert.equal(lidarr.issues[0].label, "lidarr stopped while the rest of its stack runs");
-  assert.equal(lidarr.issues[0].path, "/containers?container=lidarr");
+  assert.equal(workloadCounts([stack("a", "running"), stack("b", "exited")]).containers.attention, 0);
+  assert.equal(healthSummary(overview({ resources: [stack("jellyfin", "running"), stack("lidarr", "exited")] }), NOW).state, "healthy");
 });
 
+test("health: source warnings, missing sources and a truncated Engine list are never 'healthy'", () => {
+  const warn = (name, warning) => overview({ sources: overview().sources.map((s) => (s.source === name ? { ...s, warnings: [warning] } : s)) });
+  const metrics = healthSummary(warn("docker", "Some container metrics exceeded the sampling deadline"), NOW);
+  assert.equal(metrics.state, "unknown");
+  assert.ok(metrics.issues.some((i) => i.label === "docker: Some container metrics exceeded the sampling deadline"));
+  assert.equal(healthSummary(warn("host", "Temperature sensor unavailable"), NOW).state, "unknown");
+  const capped = healthSummary(warn("docker", "The Engine holds 80 containers; the first 64 are shown, running ones first, and stack states count only those"), NOW);
+  assert.equal(capped.state, "unknown");
+  assert.ok(capped.issues.some((i) => i.label === "Docker lists only the first 64 of 80 containers; counts and stack states may be incomplete"));
+  // With a truncated list, a "degraded" stack may only be missing members from the list: no stack claim.
+  const truncatedStacks = overview({
+    sources: warn("docker", "The Engine holds 80 containers; the first 64 are shown").sources,
+    resources: [resource({ kind: "stack", name: "media", status: "degraded" })],
+  });
+  assert.ok(!healthSummary(truncatedStacks, NOW).issues.some((i) => i.id.startsWith("stack:")));
+  for (const name of ["host", "storage", "pools", "docker"]) {
+    const missing = healthSummary(overview({ sources: overview().sources.filter((s) => s.source !== name) }), NOW);
+    assert.equal(missing.state, "unknown", name);
+    assert.ok(missing.issues.some((i) => i.label === `${name} readings are not reported`), name);
+  }
+});
+
+test("health: stale readings raise no threshold or container claims", () => {
+  const staleHost = overview({ host: { ...overview().host, temperature_celsius: 85 }, sources: overview().sources.map((s) => (s.source === "host" ? { ...s, sampled_at: NOW - 600 } : s)) });
+  const summary = healthSummary(staleHost, NOW);
+  assert.equal(summary.state, "unknown");
+  assert.ok(!summary.issues.some((i) => i.id.startsWith("metric:")));
+  const staleDocker = overview({ resources: [resource({ name: "t", health: "unhealthy" })], sources: overview().sources.map((s) => (s.source === "docker" ? { ...s, state: "stale" } : s)) });
+  assert.ok(!healthSummary(staleDocker, NOW).issues.some((i) => i.id.startsWith("container:")));
+});
 test("errors: friendly copy first, reference kept for support", () => {
   const e = describeError({ detail: { code: "unavailable", message: "Observer down", retry: true, audit_id: "abc-123" } }, "Host observations");
   assert.equal(e.title, "Host observations can't be read right now");

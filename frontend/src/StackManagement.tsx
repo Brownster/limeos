@@ -10,6 +10,7 @@ import {
 } from "./stacks/stack-model";
 import { Link } from "./app/router";
 import { containerHref } from "./app/links";
+import { engineTruncation } from "./containers/container-model";
 import { formatClock } from "./ui/format";
 import { Icon } from "./ui/icons";
 import { MetricBar, StateMessage } from "./ui/primitives";
@@ -75,7 +76,7 @@ export function StackManagement({ value, loading = false, stale = false, error =
     {showObserved && <>
       <h3 className="stack-section-title">Stacks seen by the host observer</h3>
       <p className="stack-section-note">Docker's own grouping of containers into Compose projects, from the latest observation. Registration, Compose files and whole-stack actions need the stack reader.</p>
-      <div className="stack-grid">{observed.map((s) => <ObservedStackCard key={s.id} stack={s} />)}</div>
+      <div className="stack-grid">{observed.map((s) => <ObservedStackCard key={s.id} stack={s} notes={live && !engineTruncation(sources?.find((x) => x.source === "docker")?.warnings ?? []).truncated} />)}</div>
     </>}
     {operations && <StackJobs data={jobs} csrf={operations.csrf} expired={operations.expired} admin={operations.admin} changed={operations.changed} names={index} />}
   </section>;
@@ -153,7 +154,7 @@ function SummaryBand({ value, summary, unhealthy, current }: { value: StackInven
     </div>
     <div className="summary-cell">
       <p className="summary-label">Needs attention</p>
-      <p className={`summary-value ${unhealthy > 0 ? "tone-text-danger" : notRunning ? "tone-text-warning" : ""}`}>{services === null ? "Unknown" : unhealthy + (notRunning ?? 0) === 0 ? "Nothing" : unhealthy + (notRunning ?? 0)}</p>
+      <p className={`summary-value ${unhealthy > 0 && current ? "tone-text-danger" : ""}`}>{services === null ? "Unknown" : unhealthy === 0 ? "Nothing" : unhealthy}</p>
       <p className="summary-note">{services === null ? "counts are unknown" : [unhealthy ? `${unhealthy} unhealthy` : "", notRunning ? `${notRunning} not running` : ""].filter(Boolean).join(" · ") || "every service container is up"}</p>
     </div>
     <div className="summary-cell">

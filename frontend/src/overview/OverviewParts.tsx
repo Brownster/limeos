@@ -4,8 +4,9 @@ import { Link } from "../app/router";
 import { containerHref } from "../app/links";
 import { Icon, type IconName } from "../ui/icons";
 import { Badge, Card, CardTitle, MetricBar, Stat, StatusBadge, type Tone } from "../ui/primitives";
-import { formatCelsius, formatDuration, formatLoad, formatPercent } from "../ui/format";
-import { containersNeedingAttention, containerUnhealthy, metricBarValue, metricTone, sourceStale, toneWord, workloadCounts, type HealthSummary, type MetricKey, type MetricTone } from "./overview-model";
+import { formatAge, formatCelsius, formatDuration, formatLoad, formatPercent } from "../ui/format";
+import { containersNeedingAttention, containerUnhealthy, metricBarValue, metricTone, sourceStale, toneWord, workloadCounts, type HealthSummary, type MetricKey, type MetricTone, type SourceReading } from "./overview-model";
+import { engineTruncation } from "../containers/container-model";
 
 const bannerIcon: Record<HealthSummary["state"], IconName> = { healthy: "ok", attention: "warning", critical: "critical", unknown: "unknown" };
 const bannerTone: Record<HealthSummary["state"], Tone> = { healthy: "success", attention: "warning", critical: "danger", unknown: "neutral" };
@@ -48,10 +49,16 @@ const metricIcon: Record<MetricKey, IconName> = { cpu: "cpu", memory: "memory", 
 const metricName: Record<MetricKey, string> = { cpu: "CPU", memory: "Memory", disk: "Root disk", temperature: "Temperature" };
 const textTone = (tone: MetricTone) => `tone-text-${tone}`;
 
-export function MetricCard({ metric, host, stale }: { metric: MetricKey; host: HostMetrics | null; stale: boolean }) {
+/**
+ * A metric card. When the host source is not current the value is the last
+ * known one: shown with its age, neutral, never in a threshold colour.
+ */
+export function MetricCard({ metric, host, reading, now }: { metric: MetricKey; host: HostMetrics | null; reading: SourceReading; now: number }) {
   const raw = host ? { cpu: host.cpu_percent, memory: host.memory_percent, disk: host.disk_percent, temperature: host.temperature_celsius }[metric] : null;
-  const tone = metricTone(metric, raw);
+  const stale = reading.state !== "fresh";
+  const tone: MetricTone = stale ? "neutral" : metricTone(metric, raw);
   const value = metric === "temperature" ? formatCelsius(raw) : formatPercent(raw);
+  const age = reading.sampledAt === null ? "age unknown" : formatAge(reading.sampledAt, now);
   return (
     <Card className="metric-card">
       <div className="metric-head">
@@ -60,9 +67,10 @@ export function MetricCard({ metric, host, stale }: { metric: MetricKey; host: H
       </div>
       <p className={`metric-value ${textTone(tone)}`}>{value}</p>
       <p className="metric-note">
-        {stale ? <span className="tone-text-warning">out of date</span> : tone === "neutral" ? "not reported" : toneWord[tone]}
+        {stale ? (raw === null || raw === undefined ? "not reported" : `last known · ${age}`) : tone === "neutral" ? "not reported" : toneWord[tone]}
       </p>
-      <MetricBar label={metricName[metric]} value={metricBarValue(metric, raw)} tone={tone === "neutral" ? "neutral" : tone} valueText={`${value}${tone === "neutral" ? "" : `, ${toneWord[tone]}`}`} />
+      <MetricBar label={metricName[metric]} value={metricBarValue(metric, raw)} tone={tone === "neutral" ? "neutral" : tone}
+        valueText={stale ? `${value}, last known ${age}` : `${value}${tone === "neutral" ? "" : `, ${toneWord[tone]}`}`} />
     </Card>
   );
 }
@@ -90,26 +98,34 @@ export function HostFacts({ host }: { host: HostMetrics | null }) {
   );
 }
 
-export function Workloads({ value, dockerStale }: { value: Overview; dockerStale: boolean }) {
+/**
+ * Container and stack counts. With a stale Docker reading they are last known
+ * (neutral, with the age); with a truncated list they say so.
+ */
+export function Workloads({ value, docker, now }: { value: Overview; docker: SourceReading; now: number }) {
   const { containers, stacks } = workloadCounts(value.resources);
+  const live = docker.state === "fresh";
+  const truncation = engineTruncation(docker.warnings);
+  const tone = (t: Tone): Tone => (live ? t : "neutral");
   const attention = containersNeedingAttention(value.resources)
     .sort((a, b) => Number(containerUnhealthy(b.resource)) - Number(containerUnhealthy(a.resource)) || a.resource.name.localeCompare(b.resource.name));
   return (
     <Card as="section" aria-labelledby="workloads-title">
-      <CardTitle icon="activity" id="workloads-title" actions={<Badge tone={dockerStale ? "warning" : "neutral"}>{dockerStale ? "out of date" : "current"}</Badge>}>Workloads</CardTitle>
+      <CardTitle icon="activity" id="workloads-title" actions={<Badge tone={live ? "neutral" : "warning"}>{live ? "current" : docker.sampledAt === null ? "not current" : `last known · ${formatAge(docker.sampledAt, now)}`}</Badge>}>Workloads</CardTitle>
       <div className="workloads">
         <Link to="/containers" className="stat-link" aria-label={`Containers: ${containers.total} in total, ${containers.running} running, ${containers.stopped} stopped, ${containers.attention} need attention`}>
-          <Stat label="Containers" icon="containers" value={containers.total}>
-            <Badge tone="success">{containers.running} running</Badge>
+          <Stat label="Containers" icon="containers" value={truncation.truncated ? `${containers.total}+` : containers.total}>
+            <Badge tone={tone("success")}>{containers.running} running</Badge>
             <Badge tone="neutral">{containers.stopped} stopped</Badge>
-            <Badge tone={containers.attention ? "warning" : "neutral"}>{containers.attention} need attention</Badge>
+            {containers.other > 0 && <Badge tone="neutral">{containers.other} other</Badge>}
+            <Badge tone={tone(containers.attention ? "warning" : "neutral")}>{containers.attention} need attention</Badge>
           </Stat>
         </Link>
         <Link to="/stacks" className="stat-link" aria-label={`Stacks: ${stacks.total} in total, ${stacks.running} running, ${stacks.partial} partly running, ${stacks.stopped} stopped`}>
           <Stat label="Stacks" icon="stacks" value={stacks.total}>
-            <Badge tone="success">{stacks.running} running</Badge>
-            <Badge tone={stacks.partial ? "warning" : "neutral"}>{stacks.partial} partly running</Badge>
-            <Badge tone={stacks.stopped ? "warning" : "neutral"}>{stacks.stopped} stopped</Badge>
+            <Badge tone={tone("success")}>{stacks.running} running</Badge>
+            <Badge tone={tone(stacks.partial && !truncation.truncated ? "warning" : "neutral")}>{stacks.partial} partly running</Badge>
+            <Badge tone="neutral">{stacks.stopped} stopped</Badge>
           </Stat>
         </Link>
       </div>
@@ -123,7 +139,7 @@ export function Workloads({ value, dockerStale }: { value: Overview; dockerStale
                   <span className="attention-name">{r.name}</span>
                   {r.parent?.startsWith("stack:") && <span className="attention-stack">{r.parent.slice(6)}</span>}
                   <span className="attention-reason">{reason}</span>
-                  <StatusBadge tone={containerUnhealthy(r) ? "danger" : "warning"} label={r.health === "unhealthy" ? "unhealthy" : r.status} />
+                  <StatusBadge tone={tone(containerUnhealthy(r) ? "danger" : "warning")} label={r.health === "unhealthy" ? "unhealthy" : r.status} />
                 </Link>
               </li>
             ))}
@@ -131,7 +147,8 @@ export function Workloads({ value, dockerStale }: { value: Overview; dockerStale
           {attention.length > 5 && <p className="card-note">and {attention.length - 5} more on the Containers page.</p>}
         </div>
       )}
-      {dockerStale && <p className="card-note">Docker readings are out of date, so these counts may have changed.</p>}
+      {truncation.truncated && <p className="card-note">Docker lists only the first 64{truncation.held ? ` of ${truncation.held}` : ""} containers, so these counts and stack states may be incomplete.</p>}
+      {!live && <p className="card-note">Docker readings are {docker.state === "stale" ? "out of date" : "not available"}, so these are the last known counts and may have changed.</p>}
     </Card>
   );
 }

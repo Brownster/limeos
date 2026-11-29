@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useOverview } from "../app/overview-data";
-import { sourceStale } from "../overview/overview-model";
+import { sourceReading, sourceStale } from "../overview/overview-model";
+import { formatAge } from "../ui/format";
 import { StorageMounts } from "../storage/StorageMounts";
 import { DiskCard, OrphanCard, PoolCard, StorageSummaryBand, useStorageInventory } from "../storage/StorageView";
 import { inventoryFacts, storageSummary, storageTree, unmatchedFstab } from "../storage/storage-model";
@@ -15,7 +16,9 @@ export function StoragePage({ session, expired }: PageProps) {
   const admin = isAdmin(session);
   const inventory = useStorageInventory(admin, refreshKey, expired);
   const tree = useMemo(() => storageTree(value?.resources), [value]);
-  const summary = storageSummary(tree, value?.host);
+  const hostReading = value ? sourceReading(value.sources, "host", now) : null;
+  const rootLastKnown = hostReading && hostReading.state !== "fresh" ? (hostReading.sampledAt === null ? "at an unknown time" : formatAge(hostReading.sampledAt, now)) : null;
+  const summary = storageSummary(tree, value?.host, rootLastKnown);
   const facts = useMemo(() => (inventory.value ? inventoryFacts(inventory.value) : null), [inventory.value]);
   const missing = inventory.value ? unmatchedFstab(inventory.value) : [];
   const stale = value ? value.sources.filter((s) => (s.source === "storage" || s.source === "pools") && sourceStale(s, now)) : [];
@@ -41,8 +44,8 @@ export function StoragePage({ session, expired }: PageProps) {
             {tree.disks.length === 0 && tree.orphans.length === 0
               ? <StateMessage kind="empty" title="No disks are reported">The host observer lists no disks. If you expected some, check the storage source on the Overview.</StateMessage>
               : <div className="disk-grid">
-                {tree.disks.map((node) => <DiskCard key={node.disk.id} node={node} host={value.host} inventory={inventory} facts={facts} admin={admin} />)}
-                {tree.orphans.length > 0 && <OrphanCard nodes={tree.orphans} host={value.host} facts={facts} />}
+                {tree.disks.map((node) => <DiskCard key={node.disk.id} node={node} host={value.host} rootLastKnown={rootLastKnown} inventory={inventory} facts={facts} admin={admin} />)}
+                {tree.orphans.length > 0 && <OrphanCard nodes={tree.orphans} host={value.host} rootLastKnown={rootLastKnown} facts={facts} />}
               </div>}
           </section>
           <section className="storage-section" aria-labelledby="pools-heading">

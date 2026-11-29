@@ -89,7 +89,7 @@ def desktop(browser, checks, problems, screens):
     assert table.locator("tbody tr").first.locator("a.container-name").inner_text() == "audiobookshelf"
     assert "lscr.io/" in table.inner_text() and "jellyfin/jellyfin:10.10.3" in table.inner_text()
     header = page.locator(".page-description").inner_text()
-    assert "8 running" in header and "3 stopped" in header and "2 need attention" in header, header
+    assert "8 running" in header and "3 stopped" in header and "1 needs attention" in header, header
     assert page.get_by_role("progressbar", name="CPU of prowlarr").get_attribute("aria-valuetext") == "91.0%, very high"
     assert page.get_by_role("progressbar", name="Memory of lidarr").get_attribute("aria-valuetext") == "Not running"
     assert page.get_by_role("button", name="Restart", exact=True).count() == 8
@@ -100,7 +100,8 @@ def desktop(browser, checks, problems, screens):
     # Filters, search, sort and grouping, all reflected in the URL and kept on reload.
     show = page.get_by_role("group", name="Show")
     show.get_by_role("button", name="Needs attention").click()
-    assert sorted(names(page)) == ["lidarr", "transmission"], names(page)
+    # A stop is not attention (lidarr carries a quieter note instead).
+    assert sorted(names(page)) == ["transmission"], names(page)
     assert query(page) == "?filter=attention"
     show.get_by_role("button", name="Running").click()
     assert len(names(page)) == 8 and "lidarr" not in names(page)
@@ -140,6 +141,7 @@ def desktop(browser, checks, problems, screens):
     shot(page, screens, "grouped-1440.png")
     show.get_by_role("button", name="Needs attention").click()
     assert "1 shown" in page.locator(".group-heading").first.inner_text()
+    assert page.locator(".group-heading").count() == 1
     page.goto(f"{BASE}/containers?group=stack&filter=stopped&sort=memory")
     page.locator(".group-heading").first.wait_for()
     assert page.get_by_role("group", name="Show").get_by_role("button", name="Stopped").get_attribute("aria-pressed") == "true"

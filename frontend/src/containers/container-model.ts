@@ -2,7 +2,10 @@
  * The Containers page's facts, derived from the shared overview and the
  * principal's own container jobs. Pure (type imports only) so node tests can
  * import it directly. Rules:
- * - "needs attention" is defined once here (see `attentionReason`);
+ * - "needs attention" is defined once here (see `attentionReason`), from the
+ *   container's own reported state only, so every page and role agrees;
+ * - "stopped while its stack runs" is a quieter note (see `stoppedNote`): the
+ *   host reports neither who stopped a container nor its exit code;
  * - a value the host did not report, or reported through a stale source, is
  *   unknown, never zero;
  * - the URL query reproduces a view: only known values are accepted.
@@ -97,6 +100,23 @@ export function dockerSource(sources: Freshness[], now: number): DockerSource {
 /** Whether per-container readings (CPU, memory) can be shown as current. */
 export const readingsCurrent = (docker: DockerSource) => docker.state === "fresh";
 
+/**
+ * The Engine reader keeps the first 64 containers (and the snapshot has a byte
+ * limit); its docker source then says so in a warning. With a truncated list,
+ * absence proves nothing: no claim may rest on a container not being listed.
+ */
+const TRUNCATION = [/^The Engine holds (\d+) containers/, /some records are omitted/];
+export function engineTruncation(warnings: readonly string[]): { truncated: boolean; held: number | null } {
+  let truncated = false, held: number | null = null;
+  for (const warning of warnings) {
+    for (const pattern of TRUNCATION) {
+      const match = pattern.exec(warning);
+      if (match) { truncated = true; if (match[1]) held = Number(match[1]); }
+    }
+  }
+  return { truncated, held };
+}
+
 // ---------------------------------------------------------------- images
 
 export interface ImageRef {
@@ -159,6 +179,9 @@ export const containerId = (r: Resource) => (r.id.startsWith("container:") ? r.i
 export const shortId = (r: Resource) => containerId(r).slice(0, 12);
 export const stackOf = (r: Resource): string | null => (r.parent?.startsWith("stack:") ? r.parent.slice(6) || null : null);
 export const isRunning = (r: Resource) => r.status === "running";
+/** Not running and not a problem by itself: exited, created or stopped. */
+export const STOPPED = new Set(["exited", "created", "stopped"]);
+export const isStopped = (r: Resource) => STOPPED.has(r.status);
 /** Statuses the start action accepts, as the host's plan does. */
 export const STARTABLE = new Set(["exited", "created", "stopped"]);
 
@@ -178,29 +201,36 @@ export function latestJobs(jobs: RestartJob[]): Map<string, RestartJob> {
 }
 
 /**
- * Why a container needs attention, or null. Precisely:
+ * Why a container needs attention, or null, from its own reported state, the
+ * same for every page and role:
  * 1. its healthcheck reports "unhealthy";
  * 2. Docker reports it "restarting" (a restart loop) or "dead";
- * 3. the host no longer reports it ("missing" after it was seen);
- * 4. it "exited" while another member of its stack is running. Docker's
- *    exit code is not in the overview, so a stopped stack member beside
- *    running siblings is the evidence of an unexpected exit; a standalone
- *    exited container, a wholly stopped stack, or one the principal's own
- *    latest operation stopped, is a deliberate stop;
- * 5. the principal's latest operation on it needs intervention or has an
- *    unknown outcome.
+ * 3. the host no longer reports it ("missing" after it was seen).
  * Stopped, created and paused containers are not, by themselves, a problem.
+ * A principal's own operation that needs intervention shows on its row and in
+ * Recent container operations (jobs are not in the overview, so the Overview
+ * and other roles could not agree on it).
  */
-export function attentionReason(r: Resource, runningStacks: Set<string>, job?: RestartJob): string | null {
+export function attentionReason(r: Resource): string | null {
   if (r.health === "unhealthy") return "Its healthcheck is failing";
   if (r.status === "restarting") return "Docker keeps restarting it";
   if (r.status === "dead") return "Docker reports it dead";
   if (r.status === "missing") return "The host no longer reports it";
-  const stack = stackOf(r);
-  const stoppedHere = job?.state === "succeeded" && job.plan.operation === "stop";
-  if (r.status === "exited" && stack && runningStacks.has(stack) && !stoppedHere) return "Stopped while the rest of its stack runs";
-  if (job && jobStuck(job)) return "Its last operation needs attention";
   return null;
+}
+
+export const STOPPED_NOTE = "Stopped while the rest of its stack runs";
+export const STOPPED_EXPLANATION = "The host doesn't report who stopped a container or how it exited, so this may be on purpose (or a one-off setup container that finished).";
+
+/**
+ * A quiet note, not attention: the container exited while another member of
+ * its stack runs. Only when the sibling list is complete and current
+ * (`siblingsKnown`): with a truncated or stale list, absence proves nothing.
+ */
+export function stoppedNote(r: Resource, runningStacks: Set<string>, siblingsKnown: boolean): string | null {
+  if (!siblingsKnown || r.status !== "exited") return null;
+  const stack = stackOf(r);
+  return stack && runningStacks.has(stack) ? STOPPED_NOTE : null;
 }
 
 /** Stacks with at least one running member, from the whole list (not a filtered view). */
@@ -221,6 +251,8 @@ export interface Row {
   running: boolean;
   /** Null when not needing attention. */
   attention: string | null;
+  /** A quieter note ("stopped while the rest of its stack runs"), or null. */
+  note: string | null;
   /** Null when unknown (not reported, or the docker source is not current). */
   cpu: number | null;
   memory: number | null;
@@ -229,8 +261,12 @@ export interface Row {
 
 const finite = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value);
 
-/** Every container in the overview as a row; readings are withheld unless current. */
-export function buildRows(resources: Resource[], jobs: RestartJob[], current: boolean): Row[] {
+/**
+ * Every container in the overview as a row; readings are withheld unless
+ * current. `siblingsKnown` (defaults to `current`) says the container list is
+ * complete and current, which the stopped-beside-running note needs.
+ */
+export function buildRows(resources: Resource[], jobs: RestartJob[], current: boolean, siblingsKnown = current): Row[] {
   const containers = resources.filter((r) => r.kind === "container");
   const running = stacksWithRunning(containers);
   const latest = latestJobs(jobs);
@@ -242,7 +278,8 @@ export function buildRows(resources: Resource[], jobs: RestartJob[], current: bo
       stack: stackOf(resource),
       image: parseImage(resource.image),
       running: isRunning(resource),
-      attention: attentionReason(resource, running, job ?? undefined),
+      attention: attentionReason(resource),
+      note: stoppedNote(resource, running, siblingsKnown),
       cpu: current && finite(resource.cpu_percent) ? resource.cpu_percent : null,
       memory: current && finite(resource.memory_percent) ? resource.memory_percent : null,
       job,
@@ -252,7 +289,7 @@ export function buildRows(resources: Resource[], jobs: RestartJob[], current: bo
 
 export function matchesFilter(row: Row, filter: Filter): boolean {
   if (filter === "running") return row.running;
-  if (filter === "stopped") return !row.running;
+  if (filter === "stopped") return isStopped(row.resource);
   if (filter === "attention") return row.attention !== null;
   return true;
 }
@@ -264,12 +301,21 @@ export function matchesSearch(row: Row, query: string): boolean {
   return [row.name, row.image.raw, imageLabel(row.image), row.stack ?? ""].some((field) => field.toLowerCase().includes(needle));
 }
 
-export function counts(rows: Row[]): Record<Filter, number> {
+/**
+ * Counts by the filters: running; stopped (exited, created, stopped); needs
+ * attention (may overlap running: a running container can be unhealthy);
+ * `other` is the rest (paused, removing…), so nothing is counted where it
+ * does not belong.
+ */
+export function counts(rows: Pick<Row, "resource" | "running" | "attention">[]): Record<Filter, number> & { other: number } {
+  const stopped = rows.filter((r) => isStopped(r.resource)).length;
+  const running = rows.filter((r) => r.running).length;
   return {
     all: rows.length,
-    running: rows.filter((r) => r.running).length,
-    stopped: rows.filter((r) => !r.running).length,
+    running,
+    stopped,
     attention: rows.filter((r) => r.attention !== null).length,
+    other: rows.filter((r) => !r.running && !isStopped(r.resource) && r.attention === null).length,
   };
 }
 

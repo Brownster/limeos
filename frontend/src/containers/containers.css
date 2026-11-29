@@ -132,6 +132,12 @@
   gap: 5px;
   color: var(--warning);
 }
+.row-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+}
 .row-job {
   display: inline-flex;
   align-items: center;
@@ -470,6 +476,19 @@
   font-size: var(--text-sm);
 }
 .detail-attention .icon { color: var(--warning); margin-top: 2px; }
+.detail-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-left: 2px solid var(--dim-decor);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.detail-note .icon { color: var(--info); margin-top: 2px; }
 .detail-actions {
   display: flex;
   flex-wrap: wrap;

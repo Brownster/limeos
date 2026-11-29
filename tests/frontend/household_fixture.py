@@ -133,7 +133,7 @@ def storage_resources():
     ]
 
 
-def overview(now=None, stale_docker=False):
+def overview(now=None, stale_docker=False, stale_host=False, docker_warnings=()):
     now = int(now or time.time())
     sources = [
         {
@@ -147,6 +147,9 @@ def overview(now=None, stale_docker=False):
     ]
     if stale_docker:
         sources[3].update(state="stale", sampled_at=now - 600)
+    if stale_host:
+        sources[0].update(state="stale", sampled_at=now - 900)
+    sources[3]["warnings"] = list(docker_warnings)
     return {
         "revision": 7,
         "generated_at": now,
@@ -431,6 +434,9 @@ class Household:
         self.calls = []
         self.signed_in = signed_in
         self.stale_docker = False
+        self.stale_host = False
+        # e.g. the Engine reader's cap: "The Engine holds 80 containers; the first 64 are shown, …"
+        self.docker_warnings = []
         self.overview_down = False
         # Stack inventory: "household" (default), "wire" (the Rust-bound
         # fixture), "reader_down" or "error".
@@ -473,7 +479,7 @@ class Household:
                     "retry": True,
                     "audit_id": "fixture-overview",
                 }
-            return 200, overview(stale_docker=self.stale_docker)
+            return 200, overview(stale_docker=self.stale_docker, stale_host=self.stale_host, docker_warnings=self.docker_warnings)
         if path == "/api/v1/observations/stream":
             return 503, {
                 "code": "unavailable",

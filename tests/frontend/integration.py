@@ -19,6 +19,7 @@ main dialogs and drawers.
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -128,6 +129,75 @@ def links(browser, checks, problems):
     page.locator("a.container-name").first.wait_for()
     assert page.locator("a.container-name").count() == 1
     checks.append("standalone containers on Stacks open their drawer; ?search= still filters")
+    page.close()
+
+
+def row_of(page, name):
+    return page.locator("tr, li.container-card", has=page.locator("a.container-name", has_text=name)).first
+
+
+def honesty(browser, checks, problems):
+    fixture = ContainersHousehold(HOST)
+    page = open_page(browser, problems, fixture)
+
+    # One attention rule: a stack member that exited beside running siblings is
+    # a quiet note on its row and card, never attention or a banner issue.
+    page.goto(f"{BASE}/")
+    banner = page.locator(".health-banner")
+    banner.wait_for()
+    assert "lidarr" not in banner.inner_text(), banner.inner_text()
+    assert "lidarr" not in page.locator(".attention-list").inner_text()
+    page.goto(f"{BASE}/containers")
+    lidarr = row_of(page, "lidarr")
+    lidarr.locator(".row-note").filter(has_text="Stopped while the rest of its stack runs").wait_for()
+    assert "attention-row" not in (lidarr.get_attribute("class") or "")
+    assert page.get_by_role("button", name=re.compile(r"^Needs attention")).inner_text().strip().endswith("1")  # transmission only
+    page.goto(f"{BASE}/stacks")
+    media = page.locator('article[aria-label="Stack media"]')
+    media.locator(".member-note").filter(has_text="Stopped while the rest of its stack runs").wait_for()
+    assert "needs attention" not in media.inner_text().lower()
+    checks.append("a stopped stack member is a quiet note on Containers and Stacks and no Overview issue")
+
+    # Stale host readings: last known, neutral, with their age (Overview and Storage).
+    fixture.stale_host = True
+    page.goto(f"{BASE}/")
+    disk = page.locator(".metric-card").filter(has_text="Root disk")
+    disk.locator(".metric-note").filter(has_text="last known").wait_for()
+    assert "tone-text-neutral" in disk.locator(".metric-value").get_attribute("class")
+    assert disk.get_by_role("progressbar").locator(".fill.tone-bg-neutral").count() == 1
+    assert not page.locator(".health-banner").get_by_text("Root disk is high").count()
+    page.goto(f"{BASE}/storage")
+    band = page.get_by_role("group", name="Storage summary")
+    band.get_by_text("last known", exact=False).wait_for()
+    assert band.locator(".summary-value.tone-text-neutral").filter(has_text="78.9%").count() == 1
+    fixture.stale_host = False
+    checks.append("stale host readings show as last known, neutral, with their age, and raise no threshold issue")
+
+    # Stale Docker readings: counts and states are last known, not live colours.
+    fixture.stale_docker = True
+    page.goto(f"{BASE}/containers")
+    page.locator(".page-description").filter(has_text="Last known").wait_for()
+    pill = row_of(page, "sonarr").locator(".ui-badge").first
+    assert "(last known)" in pill.inner_text() and "tone-neutral" in pill.get_attribute("class"), pill.inner_text()
+    page.goto(f"{BASE}/")
+    workloads = page.locator('section[aria-labelledby="workloads-title"]')
+    workloads.get_by_text("last known counts", exact=False).wait_for()
+    assert workloads.locator(".ui-badge.tone-success").count() == 0
+    fixture.stale_docker = False
+    checks.append("stale Docker readings: Containers header and pills, Overview workloads are last known and neutral")
+
+    # The Engine list truncated at 64: said everywhere, and no claim from absence.
+    fixture.docker_warnings = ["The Engine holds 80 containers; the first 64 are shown, running ones first, and stack states count only those"]
+    page.goto(f"{BASE}/")
+    banner.get_by_text("Docker lists only the first 64 of 80 containers", exact=False).wait_for()
+    assert "All systems normal" not in banner.inner_text()
+    assert "media stack is only partly running" not in banner.inner_text()
+    workloads.get_by_text("first 64 of 80", exact=False).wait_for()
+    page.goto(f"{BASE}/containers")
+    page.locator(".page-description").filter(has_text="first 64 of 80 listed").wait_for()
+    assert row_of(page, "lidarr").locator(".row-note").count() == 0
+    fixture.docker_warnings = []
+    checks.append("a truncated Engine list is said on the Overview and Containers and no sibling-based note or stack claim is made")
     page.close()
 
 
@@ -253,6 +323,7 @@ def main():
         browser = playwright.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True, args=["--disable-dev-shm-usage"])
         try:
             links(browser, checks, problems)
+            honesty(browser, checks, problems)
             load(browser, checks, problems)
             roles(browser, checks, problems)
             if args.screens:

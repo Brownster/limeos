@@ -127,7 +127,7 @@ def desktop_checks(browser, checks, problems, screens):
     disk = page.get_by_role("progressbar", name="Root disk")
     assert disk.get_attribute("aria-valuenow") == "79"
     workloads = page.locator('section[aria-labelledby="workloads-title"]').inner_text()
-    for fragment in ["7 running", "1 stopped", "2 need attention", "1 partly running", "lidarr"]:
+    for fragment in ["7 running", "1 stopped", "1 need attention", "1 partly running", "transmission"]:
         assert fragment in workloads, workloads
     assert page.get_by_text("Live", exact=True).count() == 0  # the fixture has no stream
     page.get_by_text("Updated ", exact=False).first.wait_for()

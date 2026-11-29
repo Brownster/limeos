@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   actionStates, attentionReason, buildRows, counts, DEFAULT_VIEW, dockerSource, groupRows, imageLabel, jobBadge, latestJobs,
   lineCount, logNote, matchesFilter, matchesSearch, parseImage, parseView, primaryAction, serializeView, settledJobs,
-  sortRows, stacksWithRunning, visibleRows, MAX_ROWS, SEARCH_MAX,
+  sortRows, stacksWithRunning, stoppedNote, engineTruncation, visibleRows, MAX_ROWS, SEARCH_MAX, STOPPED_NOTE,
 } from "../src/containers/container-model.ts";
 import { decodeContainerStorage, decodeLogs, DecodeError } from "../src/containers/container-client.ts";
 
@@ -32,31 +32,46 @@ const household = () => [
   { ...container(13, "x", "running", null), kind: "stack", id: "stack:x" },
 ];
 
-test("needs attention: unhealthy, restart loop, dead, missing, a stopped member beside running ones, a stuck job", () => {
+test("needs attention: unhealthy, restart loop, dead, missing; from the container alone, the same for every page", () => {
+  const all = household().filter((r) => r.kind === "container");
+  const reason = (name) => attentionReason(all.find((r) => r.name === name));
+  assert.equal(reason("transmission"), "Its healthcheck is failing");
+  assert.equal(reason("looper"), "Docker keeps restarting it");
+  assert.equal(attentionReason(container(20, "d", "dead", null)), "Docker reports it dead");
+  assert.equal(attentionReason(container(21, "m", "missing", null)), "The host no longer reports it");
+  // A stop is not attention, whoever made it and whatever its siblings do:
+  // the host reports neither who stopped a container nor its exit code.
+  for (const name of ["lidarr", "watchtower", "old", "jellyfin"]) assert.equal(reason(name), null, name);
+  assert.equal(attentionReason(container(22, "p", "paused", null)), null);
+  assert.equal(attentionReason(container(23, "c", "created", "media")), null);
+  // A stuck job of this principal is shown on its row (jobBadge), not as attention:
+  // the Overview and other roles have no jobs and must agree.
+  const lidarr = all.find((r) => r.name === "lidarr");
+  const rows = buildRows(all, [job(1, lidarr.id, "needs_intervention")], true);
+  assert.equal(rows.find((r) => r.name === "lidarr").attention, null);
+  assert.equal(jobBadge(rows.find((r) => r.name === "lidarr").job, NOW).tone, "danger");
+});
+
+test("stopped while its stack runs: a quiet note, only from a complete, current list", () => {
   const all = household().filter((r) => r.kind === "container");
   const running = stacksWithRunning(all);
   assert.deepEqual([...running].sort(), ["downloads", "media"]);
-  const reason = (name, j) => attentionReason(all.find((r) => r.name === name), running, j);
-  assert.equal(reason("transmission"), "Its healthcheck is failing");
-  assert.equal(reason("looper"), "Docker keeps restarting it");
-  assert.equal(reason("lidarr"), "Stopped while the rest of its stack runs");
-  // A standalone exited container and a wholly stopped stack are deliberate stops.
-  assert.equal(reason("watchtower"), null);
-  assert.equal(reason("old"), null);
-  assert.equal(reason("jellyfin"), null);
   const lidarr = all.find((r) => r.name === "lidarr");
-  assert.equal(reason("lidarr", job(1, lidarr.id, "succeeded", { operation: "stop" })), null);
-  assert.equal(reason("lidarr", job(1, lidarr.id, "succeeded")), "Stopped while the rest of its stack runs");
-  assert.equal(attentionReason(container(20, "d", "dead", null), running), "Docker reports it dead");
-  assert.equal(attentionReason(container(21, "m", "missing", null), running), "The host no longer reports it");
-  assert.equal(attentionReason(container(22, "p", "paused", null), running), null);
-  assert.equal(attentionReason(container(23, "c", "created", "media"), running), null);
-  const j = all.find((r) => r.name === "jellyfin");
-  assert.equal(reason("jellyfin", job(1, j.id, "needs_intervention")), "Its last operation needs attention");
-  assert.equal(reason("jellyfin", job(1, j.id, "outcome_unknown")), "Its last operation needs attention");
-  assert.equal(reason("jellyfin", job(1, j.id, "failed")), null);
+  assert.equal(stoppedNote(lidarr, running, true), STOPPED_NOTE);
+  assert.equal(stoppedNote(lidarr, running, false), null);
+  assert.equal(stoppedNote(all.find((r) => r.name === "watchtower"), running, true), null);
+  assert.equal(stoppedNote(all.find((r) => r.name === "old"), running, true), null);
+  assert.equal(buildRows(all, [], true).find((r) => r.name === "lidarr").note, STOPPED_NOTE);
+  assert.equal(buildRows(all, [], true, false).find((r) => r.name === "lidarr").note, null);
+  assert.equal(buildRows(all, [], false).find((r) => r.name === "lidarr").note, null);
 });
 
+test("Engine truncation: the reader's 64 cap and the snapshot byte limit are recognised", () => {
+  assert.deepEqual(engineTruncation(["The Engine holds 80 containers; the first 64 are shown, running ones first, and stack states count only those"]), { truncated: true, held: 80 });
+  assert.deepEqual(engineTruncation(["Inventory exceeds the snapshot byte limit; some records are omitted"]), { truncated: true, held: null });
+  assert.deepEqual(engineTruncation(["Some container metrics are unavailable"]), { truncated: false, held: null });
+  assert.deepEqual(engineTruncation([]), { truncated: false, held: null });
+});
 test("rows: only containers, readings withheld unless current, unknown is never zero, newest job per container", () => {
   const resources = household();
   const id = resources[0].id;
@@ -74,16 +89,16 @@ test("rows: only containers, readings withheld unless current, unknown is never 
   assert.equal(latestJobs(jobs).get(id).state, "running");
 });
 
-test("filters and counts: running, stopped (anything not running), needs attention", () => {
-  const rows = buildRows(household(), [], true);
+test("filters and counts: running, stopped (exited/created), needs attention, other", () => {
+  const rows = buildRows([...household(), container(30, "frozen", "paused", null), container(31, "gone", "dead", null)], [], true);
   const names = (filter) => rows.filter((r) => matchesFilter(r, filter)).map((r) => r.name).sort();
   assert.deepEqual(names("running"), ["audiobookshelf", "jackett", "jellyfin", "sonarr", "transmission"]);
-  assert.deepEqual(names("stopped"), ["lidarr", "looper", "old", "watchtower"]);
-  assert.deepEqual(names("attention"), ["lidarr", "looper", "transmission"]);
-  assert.equal(names("all").length, 9);
-  assert.deepEqual(counts(rows), { all: 9, running: 5, stopped: 4, attention: 3 });
+  // Restarting, dead and paused are not "stopped".
+  assert.deepEqual(names("stopped"), ["lidarr", "old", "watchtower"]);
+  assert.deepEqual(names("attention"), ["gone", "looper", "transmission"]);
+  assert.equal(names("all").length, 11);
+  assert.deepEqual(counts(rows), { all: 11, running: 5, stopped: 3, attention: 3, other: 1 });
 });
-
 test("search matches name, image and stack, case-insensitively and trimmed", () => {
   const rows = buildRows(household(), [], true);
   const hits = (q) => rows.filter((r) => matchesSearch(r, q)).map((r) => r.name).sort();
@@ -109,9 +124,9 @@ test("sorting: name A–Z (numeric aware), CPU and memory highest first with unk
 
 test("grouping: stacks A–Z then containers outside any stack; counts cover the whole stack", () => {
   const all = buildRows(household(), [], true);
-  const shown = all.filter((r) => matchesFilter(r, "attention"));
+  const shown = all.filter((r) => matchesFilter(r, "stopped"));
   const groups = groupRows(shown, all);
-  assert.deepEqual(groups.map((g) => g.label), ["downloads", "media", "Not in a stack"]);
+  assert.deepEqual(groups.map((g) => g.label), ["archive", "media", "Not in a stack"]);
   const media = groups.find((g) => g.stack === "media");
   assert.deepEqual([media.rows.length, media.running, media.total], [1, 2, 3]);
   const standalone = groups.at(-1);
@@ -119,7 +134,6 @@ test("grouping: stacks A–Z then containers outside any stack; counts cover the
   assert.deepEqual([standalone.running, standalone.total], [1, 3]);
   assert.deepEqual(groupRows([], all), []);
 });
-
 test("image references: registry, repository, tag, digest, Docker Hub library and bare image IDs", () => {
   assert.deepEqual(parseImage("lscr.io/linuxserver/sonarr:latest"),
     { raw: "lscr.io/linuxserver/sonarr:latest", kind: "reference", registry: "lscr.io", repository: "linuxserver/sonarr", tag: "latest", digest: null });

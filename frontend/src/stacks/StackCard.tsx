@@ -9,6 +9,7 @@ import type { FileStatus, OtherProject, StackView } from "../stack-inventory-cli
 import { StackActions, StackJobStrip } from "../StackActions";
 import { Link } from "../app/router";
 import { containerHref, stackAnchor } from "../app/links";
+import { STOPPED_EXPLANATION, STOPPED_NOTE } from "../containers/container-model";
 import { Badge, MetricBar, StatusBadge, type Tone } from "../ui/primitives";
 import { CopyValue } from "../ui/copy";
 import { Icon } from "../ui/icons";
@@ -44,7 +45,7 @@ function MemberLine({ member, service }: { member: MemberRow; service: ServiceRo
       {!service.declared && <Badge tone="warning">not in registration</Badge>}
       {member.oneOff && <Badge>one-off</Badge>}
       {member.health && <Badge tone={healthTone(member.health)}>{member.health}</Badge>}
-      {member.tone === "warning" && !member.health && <Badge tone="warning">needs attention</Badge>}
+      {member.note && <span className="member-note" title={STOPPED_EXPLANATION}>{member.note}<span className="sr-only">. {STOPPED_EXPLANATION}</span></span>}
       <span className="member-state">{member.state}</span>
     </>
   );
@@ -151,7 +152,8 @@ export function StackCard({ stack, unknown, index, live, omitted, job, receipt, 
 }) {
   const previous = unknown !== null;
   const status = stackStatus(stack, unknown);
-  const rows = serviceRows(stack.services, index, { live, previous });
+  const complete = !stack.issues.includes("omitted_members") && !stack.issues.includes("incomplete_inventory");
+  const rows = serviceRows(stack.services, index, { live, previous, complete });
   const unhealthy = unhealthyCount(rows);
   const counts = stack.counts;
   const known = !!counts && !previous;
@@ -219,7 +221,7 @@ export function OtherProjectCard({ row, index, live, previous }: { row: OtherPro
 }
 
 /** A stack as the host observer groups it, shown when the inventory can't be read. */
-export function ObservedStackCard({ stack }: { stack: ObservedStack }) {
+export function ObservedStackCard({ stack, notes = false }: { stack: ObservedStack; notes?: boolean }) {
   const percent = stack.total > 0 && stack.status.key !== "unknown" ? (stack.running / stack.total) * 100 : null;
   return (
     <article id={stackAnchor(stack.name)} tabIndex={-1} className={`stack-card observed tone-${stack.unhealthy > 0 && stack.status.tone === "success" ? "warning" : stack.status.tone}`} aria-label={`Observed stack ${stack.name}`}>
@@ -241,15 +243,15 @@ export function ObservedStackCard({ stack }: { stack: ObservedStack }) {
         <ul className="stack-members" aria-label={`Containers in ${stack.name}`}>
           {stack.containers.map((c) => {
             const unhealthy = c.health === "unhealthy" || c.status === "restarting" || c.status === "dead";
-            const besideRunning = c.status === "exited" && stack.containers.some((o) => o.status === "running");
-            const tone: Tone = unhealthy ? "danger" : c.status === "running" ? "success" : besideRunning ? "warning" : "neutral";
+            const besideRunning = notes && c.status === "exited" && stack.containers.some((o) => o.status === "running");
+            const tone: Tone = unhealthy ? "danger" : c.status === "running" ? "success" : "neutral";
             return (
               <li key={c.id}>
                 <Link to={containerPath(c.name)} className="member-row" title={`Open ${c.name} on the Containers page`}>
                   <span className={`member-dot tone-bg-${tone}`} aria-hidden="true" />
                   <span className="member-name">{c.name}</span>
                   {c.health && <Badge tone={c.health === "unhealthy" ? "danger" : c.health === "healthy" ? "success" : "info"}>{c.health}</Badge>}
-                  {besideRunning && <Badge tone="warning">needs attention</Badge>}
+                  {besideRunning && <span className="member-note" title={STOPPED_EXPLANATION}>{STOPPED_NOTE}<span className="sr-only">. {STOPPED_EXPLANATION}</span></span>}
                   <span className="member-state">{c.status}</span>
                 </Link>
               </li>

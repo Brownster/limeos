@@ -17,7 +17,7 @@ import { containerHref } from "../app/links";
 import { PageHeader, StateMessage } from "../ui/primitives";
 import { formatAge, formatClock } from "../ui/format";
 import {
-  buildRows, counts as countRows, dockerSource, FILTERS, groupRows, MAX_ROWS, parseView, SEARCH_MAX, serializeView, SORTS,
+  buildRows, counts as countRows, dockerSource, engineTruncation, FILTERS, groupRows, MAX_ROWS, parseView, SEARCH_MAX, serializeView, SORTS,
   visibleRows, type DockerSource, type Group, type Row, type Sort, type ViewState,
 } from "../containers/container-model";
 import { ContainerCards, ContainerTable, TABLE_QUERY, useMediaQuery, type RowHandlers } from "../containers/ContainerList";
@@ -98,7 +98,8 @@ export function ContainersPage({ session, expired }: PageProps) {
 
   const docker = useMemo(() => dockerSource(value?.sources ?? [], now), [value, now]);
   const current = docker.state === "fresh";
-  const rows = useMemo(() => (value ? buildRows(value.resources, jobs.jobs, current) : []), [value, jobs.jobs, current]);
+  const truncation = useMemo(() => engineTruncation(docker.warnings), [docker]);
+  const rows = useMemo(() => (value ? buildRows(value.resources, jobs.jobs, current, current && !truncation.truncated) : []), [value, jobs.jobs, current, truncation]);
   const counts = useMemo(() => countRows(rows), [rows]);
   const shown = useMemo(() => visibleRows(rows, view), [rows, view]);
   const drawn = shown.slice(0, MAX_ROWS);
@@ -164,9 +165,14 @@ export function ContainersPage({ session, expired }: PageProps) {
   }, [update]);
 
   const attentionWord = counts.attention === 1 ? "needs attention" : "need attention";
-  const description = value
-    ? `${counts.running} running · ${counts.stopped} stopped · ${counts.attention} ${attentionWord} · ${counts.all} in total`
-    : "Every container the host reports.";
+  const figures = value
+    ? [`${counts.running} running`, `${counts.stopped} stopped`, counts.other ? `${counts.other} other` : "", `${counts.attention} ${attentionWord}`,
+      truncation.truncated ? `first 64${truncation.held ? ` of ${truncation.held}` : ""} listed` : `${counts.all} in total`].filter(Boolean).join(" · ")
+    : "";
+  // Counts from a stale Docker reading are last known, with their age.
+  const description = !value ? "Every container the host reports."
+    : current ? figures
+    : `Last known${docker.sampledAt === null ? "" : `, ${formatAge(docker.sampledAt, now)}`}: ${figures}`;
   const caption = `Containers: ${drawn.length} shown of ${counts.all}${view.group ? ", grouped by stack" : ""}`;
 
   return (
@@ -182,7 +188,7 @@ export function ContainersPage({ session, expired }: PageProps) {
               {FILTERS.map((filter) => (
                 <button key={filter.id} type="button" aria-pressed={view.filter === filter.id} onClick={() => update({ filter: filter.id })}>
                   {filter.label}
-                  <span className={filter.id === "attention" && counts.attention > 0 ? "seg-count tone-text-warning" : "seg-count"}>{counts[filter.id]}</span>
+                  <span className={filter.id === "attention" && counts.attention > 0 && current ? "seg-count tone-text-warning" : "seg-count"}>{counts[filter.id]}</span>
                 </button>
               ))}
             </div>

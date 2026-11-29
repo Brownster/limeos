@@ -12,6 +12,7 @@
 import type {
   Freshness, Resource, StackInventory, StackJob, StackOmissionReason, StackReceipt, StackServiceView, StackView,
 } from "../../../contracts/generated/types";
+import { STOPPED_NOTE } from "../containers/container-model.ts";
 
 export type Tone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
 
@@ -101,6 +102,8 @@ export interface MemberRow {
   tone: Tone;
   image: string;
   startedAt: string;
+  /** A quiet note ("stopped while the rest of its stack runs"), never attention. */
+  note: string | null;
 }
 export interface ServiceRow {
   name: string;
@@ -123,8 +126,8 @@ export function memberTone(status: string, health: string | null, running: boole
  * docker source is current: only then are its status and health shown. With
  * `previous`, the inventory's own state is a past observation.
  */
-export function serviceRows(services: readonly StackServiceView[], index: Map<string, Resource>, { live, previous }: { live: boolean; previous: boolean }): ServiceRow[] {
-  return stoppedBesideRunning(services.map((service) => ({
+export function serviceRows(services: readonly StackServiceView[], index: Map<string, Resource>, { live, previous, complete = true }: { live: boolean; previous: boolean; complete?: boolean }): ServiceRow[] {
+  const rows: ServiceRow[] = services.map((service) => ({
     name: service.name,
     declared: service.declared,
     running: service.counts && !previous ? service.counts.running : null,
@@ -148,20 +151,23 @@ export function serviceRows(services: readonly StackServiceView[], index: Map<st
         tone: previous && !current ? "neutral" : memberTone(current ? seen.status : "", health, member.container.running),
         image: member.container.image,
         startedAt: member.container.started_at,
+        note: null,
       };
     }),
-  })));
+  }));
+  // The note needs a complete, current member list: absence proves nothing otherwise.
+  return live && complete && !previous ? stoppedBesideRunning(rows) : rows;
 }
 
 /**
- * The Containers page's rule (containers/container-model.ts attentionReason):
- * a member that exited while another member of its stack runs needs
- * attention, so it is drawn in the warning tone, not as a quiet stop.
+ * The same quiet note as the Containers page (container-model stoppedNote):
+ * a member that exited while another member of its stack runs. Not
+ * attention: the host doesn't report who stopped it or how it exited.
  */
 function stoppedBesideRunning(rows: ServiceRow[]): ServiceRow[] {
   const members = rows.flatMap((row) => row.members);
   if (!members.some((m) => m.state === "running")) return rows;
-  return rows.map((row) => ({ ...row, members: row.members.map((m) => (m.state === "exited" && m.tone === "neutral" ? { ...m, tone: "warning" as Tone } : m)) }));
+  return rows.map((row) => ({ ...row, members: row.members.map((m) => (m.state === "exited" ? { ...m, note: STOPPED_NOTE } : m)) }));
 }
 
 /** Members whose container reports a failing health check or is restarting. */

@@ -50,7 +50,8 @@ export function useStorageInventory(enabled: boolean, refreshKey: number, expire
 }
 
 export function StorageSummaryBand({ summary }: { summary: StorageSummary }) {
-  const rootTone = metricTone("disk", summary.rootPercent);
+  // A last known value (host source not current) is neutral, with its age.
+  const rootTone = summary.rootLastKnown ? "neutral" : metricTone("disk", summary.rootPercent);
   const other = summary.filesystems - summary.mounted - summary.notMounted;
   return (
     <div className="summary-band" role="group" aria-label="Storage summary">
@@ -75,19 +76,19 @@ export function StorageSummaryBand({ summary }: { summary: StorageSummary }) {
       <div className="summary-cell">
         <p className="summary-label">Root filesystem</p>
         <p className={`summary-value tone-text-${rootTone}`}>{summary.rootPercent === null ? "Unknown" : formatPercent(summary.rootPercent)}</p>
-        <p className="summary-note">{summary.rootPercent === null ? "use not reported" : `used · ${toneWord[rootTone]}`}</p>
+        <p className="summary-note">{summary.rootPercent === null ? "use not reported" : summary.rootLastKnown ? `used · last known ${summary.rootLastKnown}` : `used · ${toneWord[rootTone]}`}</p>
         <MetricBar value={summary.rootPercent} tone={rootTone === "neutral" ? "neutral" : rootTone} label="Root filesystem used"
-          valueText={summary.rootPercent === null ? "Unknown" : `${formatPercent(summary.rootPercent)} used, ${toneWord[rootTone]}`} />
+          valueText={summary.rootPercent === null ? "Unknown" : summary.rootLastKnown ? `${formatPercent(summary.rootPercent)} used, last known ${summary.rootLastKnown}` : `${formatPercent(summary.rootPercent)} used, ${toneWord[rootTone]}`} />
       </div>
     </div>
   );
 }
 
-function FilesystemRow({ node, host }: { node: FilesystemNode; host: HostMetrics | null }) {
+function FilesystemRow({ node, host, rootLastKnown }: { node: FilesystemNode; host: HostMetrics | null; rootLastKnown: string | null }) {
   const r = node.resource;
   const status = filesystemStatus(r);
   const percent = node.root ? host?.disk_percent ?? null : null;
-  const tone = metricTone("disk", percent);
+  const tone = rootLastKnown ? "neutral" : metricTone("disk", percent);
   return (
     <li className={`fs-row depth-${node.depth}`}>
       <div className="fs-line">
@@ -101,8 +102,8 @@ function FilesystemRow({ node, host }: { node: FilesystemNode; host: HostMetrics
       </div>
       {node.root && (
         <div className="fs-usage">
-          <div className="fs-line"><span className="fs-usage-label">Root filesystem</span><span className={`fs-usage-value tone-text-${tone}`}>{percent === null ? "use unknown" : `${formatPercent(percent)} used`}</span></div>
-          <MetricBar value={percent} tone={tone === "neutral" ? "neutral" : tone} label={`${r.name} used`} valueText={percent === null ? "Unknown" : `${formatPercent(percent)} used, ${toneWord[tone]}`} />
+          <div className="fs-line"><span className="fs-usage-label">Root filesystem</span><span className={`fs-usage-value tone-text-${tone}`}>{percent === null ? "use unknown" : `${formatPercent(percent)} used${rootLastKnown ? ` · last known ${rootLastKnown}` : ""}`}</span></div>
+          <MetricBar value={percent} tone={tone === "neutral" ? "neutral" : tone} label={`${r.name} used`} valueText={percent === null ? "Unknown" : rootLastKnown ? `${formatPercent(percent)} used, last known ${rootLastKnown}` : `${formatPercent(percent)} used, ${toneWord[tone]}`} />
         </div>
       )}
     </li>
@@ -135,8 +136,8 @@ function FilesystemDetails({ node, facts }: { node: FilesystemNode; facts: Map<s
   );
 }
 
-export function DiskCard({ node, host, inventory, facts, admin }: {
-  node: DiskNode; host: HostMetrics | null; inventory: InventoryState; facts: Map<string, FilesystemFacts> | null; admin: boolean;
+export function DiskCard({ node, host, rootLastKnown = null, inventory, facts, admin }: {
+  node: DiskNode; host: HostMetrics | null; rootLastKnown?: string | null; inventory: InventoryState; facts: Map<string, FilesystemFacts> | null; admin: boolean;
 }) {
   const { disk } = node;
   const serial = diskSerial(node, facts);
@@ -158,7 +159,7 @@ export function DiskCard({ node, host, inventory, facts, admin }: {
         <span><span className="dim">Mounted </span>{node.mounted} of {node.filesystems.length}</span>
       </p>
       {node.filesystems.length > 0
-        ? <ul className="fs-list" aria-label={`Filesystems on ${disk.name}`}>{node.filesystems.map((f) => <FilesystemRow key={f.resource.id} node={f} host={host} />)}</ul>
+        ? <ul className="fs-list" aria-label={`Filesystems on ${disk.name}`}>{node.filesystems.map((f) => <FilesystemRow key={f.resource.id} node={f} host={host} rootLastKnown={rootLastKnown} />)}</ul>
         : <p className="fs-unmounted">No partitions or filesystems are reported on this disk.</p>}
       <details className="disk-details card-disclosure">
         <summary><Icon name="chevron" size={14} className="disclosure-chevron" />Identifiers and mounts</summary>
@@ -174,7 +175,7 @@ export function DiskCard({ node, host, inventory, facts, admin }: {
 }
 
 /** Filesystems whose disk isn't reported (or isn't a disk the observer lists). */
-export function OrphanCard({ nodes, host, facts }: { nodes: FilesystemNode[]; host: HostMetrics | null; facts: Map<string, FilesystemFacts> | null }) {
+export function OrphanCard({ nodes, host, rootLastKnown = null, facts }: { nodes: FilesystemNode[]; host: HostMetrics | null; rootLastKnown?: string | null; facts: Map<string, FilesystemFacts> | null }) {
   return (
     <article className="disk-card" aria-label="Other filesystems">
       <header className="disk-card-head">
@@ -183,7 +184,7 @@ export function OrphanCard({ nodes, host, facts }: { nodes: FilesystemNode[]; ho
           <p className="disk-card-sub">Their disk isn't in the latest observation</p>
         </div>
       </header>
-      <ul className="fs-list">{nodes.map((f) => <FilesystemRow key={f.resource.id} node={f} host={host} />)}</ul>
+      <ul className="fs-list">{nodes.map((f) => <FilesystemRow key={f.resource.id} node={f} host={host} rootLastKnown={rootLastKnown} />)}</ul>
       <details className="disk-details card-disclosure">
         <summary><Icon name="chevron" size={14} className="disclosure-chevron" />Identifiers and mounts</summary>
         {nodes.map((f) => <FilesystemDetails key={f.resource.id} node={f} facts={facts} />)}

@@ -109,9 +109,11 @@ export interface StorageSummary {
   sizeUnknown: number;
   /** The host's root filesystem use (0–100), or null. */
   rootPercent: number | null;
+  /** Set when the host source is not current: the age of that last known value ("5 min ago"). */
+  rootLastKnown: string | null;
 }
 
-export function storageSummary(tree: StorageTree, host: HostMetrics | null | undefined): StorageSummary {
+export function storageSummary(tree: StorageTree, host: HostMetrics | null | undefined, rootLastKnown: string | null = null): StorageSummary {
   const filesystems = [...tree.disks.flatMap((d) => d.filesystems), ...tree.orphans];
   const sizes = tree.disks.map((d) => d.disk.size_bytes);
   const known = sizes.filter((s): s is number => typeof s === "number" && Number.isFinite(s) && s >= 0);
@@ -126,6 +128,7 @@ export function storageSummary(tree: StorageTree, host: HostMetrics | null | und
     capacity: known.length ? known.reduce((a, b) => a + b, 0) : null,
     sizeUnknown: sizes.length - known.length,
     rootPercent: typeof root === "number" && Number.isFinite(root) ? root : null,
+    rootLastKnown,
   };
 }
 
