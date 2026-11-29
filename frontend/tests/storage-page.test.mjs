@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  storageTree, storageSummary, filesystemStatus, inventoryFacts, unmatchedFstab, mountPersistence, diskSerial, serialOf, uuidOf,
+  storageTree, storageSummary, filesystemStatus, inventoryFacts, unmatchedFstab, uncheckedFstab, mountPersistence, diskSerial, serialOf, uuidOf,
 } from "../src/storage/storage-model.ts";
 import { decodeStorageInventory, readStorageInventory, StorageInventoryError } from "../src/storage/inventory-client.ts";
 
@@ -130,4 +130,28 @@ test("fstab entries the reader could not identify are not reported as missing di
     { filesystem_uuid: "gone", device: null, mountpoint: "/mnt/old", managed: false },
   ];
   assert.deepEqual(unmatchedFstab(value).map((e) => e.mountpoint), ["/mnt/old"]);
+  // They are said to be unchecked, not missing and not silently passed.
+  assert.deepEqual(uncheckedFstab(value), ["/proc", "/ (or a swap entry)", "/boot/firmware"]);
+});
+
+test("a missing disk stays reported though something else is mounted where it belongs", () => {
+  const value = inventory().inventory;
+  const [present] = value.devices;
+  const at = present.mounts[0].mountpoint;
+  value.devices[2].mounts = [{ mountpoint: "/", mount_id: 2, filesystem_root: "/", filesystem: "ext4", writable: true }];
+  value.fstab_entries = [
+    // Another filesystem is mounted at this entry's mount point: its own disk is still gone.
+    { filesystem_uuid: "gone-data", device: null, mountpoint: at, managed: false },
+    // The reader reports a swap entry at "/": the root filesystem being mounted there proves nothing about the swap disk.
+    { filesystem_uuid: "gone-swap", device: null, mountpoint: "/", managed: false },
+    // A device-number entry no device has, beside devices that all carry a UUID.
+    { filesystem_uuid: null, device: { major: 250, minor: 9 }, mountpoint: "/mnt/numbered", managed: true },
+    // The entry's own filesystem answers it.
+    { filesystem_uuid: present.filesystem_uuid, device: null, mountpoint: at, managed: false },
+    { filesystem_uuid: null, device: { ...present.device }, mountpoint: "/mnt/by-number", managed: false },
+  ];
+  assert.deepEqual(unmatchedFstab(value).map((e) => [e.mountpoint, e.uuid, e.managed]), [
+    [at, "gone-data", false], ["/ (or a swap entry)", "gone-swap", false], ["/mnt/numbered", null, true],
+  ]);
+  assert.deepEqual(uncheckedFstab(value), []);
 });

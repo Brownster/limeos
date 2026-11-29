@@ -4,7 +4,7 @@ import { sourceReading, sourceStale } from "../overview/overview-model";
 import { formatAge } from "../ui/format";
 import { StorageMounts } from "../storage/StorageMounts";
 import { DiskCard, OrphanCard, PoolCard, StorageSummaryBand, useStorageInventory } from "../storage/StorageView";
-import { inventoryFacts, storageSummary, storageTree, unmatchedFstab } from "../storage/storage-model";
+import { inventoryFacts, storageSummary, storageTree, uncheckedFstab, unmatchedFstab } from "../storage/storage-model";
 import { PageHeader, StateMessage } from "../ui/primitives";
 import { OverviewPending, OverviewRefresh } from "./ObservationState";
 import { isAdmin, type PageProps } from "./Pages";
@@ -21,6 +21,7 @@ export function StoragePage({ session, expired }: PageProps) {
   const summary = storageSummary(tree, value?.host, rootLastKnown);
   const facts = useMemo(() => (inventory.value ? inventoryFacts(inventory.value) : null), [inventory.value]);
   const missing = inventory.value ? unmatchedFstab(inventory.value) : [];
+  const unchecked = inventory.value ? uncheckedFstab(inventory.value) : [];
   // What the storage and pool readers said about their reading, as written.
   const readerNotes = value ? value.sources.filter((s) => s.source === "storage" || s.source === "pools").flatMap((s) => s.warnings) : [];
   const stale = value ? value.sources.filter((s) => (s.source === "storage" || s.source === "pools") && sourceStale(s, now)) : [];
@@ -46,6 +47,9 @@ export function StoragePage({ session, expired }: PageProps) {
           {missing.length > 0 && <StateMessage kind="unavailable" compact title={`${missing.length === 1 ? "An /etc/fstab entry has" : `${missing.length} /etc/fstab entries have`} no matching disk`}>
             {missing.map((m) => m.mountpoint).join(", ")}: the disk may be unplugged or failing. It was listed in /etc/fstab{missing.some((m) => m.managed) ? " (by LimeOS)" : ""} but isn't present now.
           </StateMessage>}
+          {unchecked.length > 0 && <p className="storage-note">
+            Not checked against disks: {unchecked.join(", ")}. {unchecked.length === 1 ? "This /etc/fstab entry names" : "These /etc/fstab entries name"} {unchecked.length === 1 ? "its" : "their"} source in a way the storage reader doesn't resolve (such as PARTUUID=, LABEL= or a pseudo filesystem).
+          </p>}
           <section className="storage-section" aria-labelledby="disks-heading">
             <h2 id="disks-heading">Disks</h2>
             {tree.disks.length === 0 && tree.orphans.length === 0

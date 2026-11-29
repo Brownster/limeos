@@ -177,22 +177,36 @@ export function inventoryFacts(inventory: StorageInventory): Map<string, Filesys
   return facts;
 }
 
-/** fstab entries no observed filesystem answers to: often a disk that is missing. */
+/*
+ * How the reader (crates/executor-storage/src/fstab.rs) identifies an entry: a
+ * filesystem UUID (UUID= or /dev/disk/by-uuid/) or the device number of a
+ * /dev/NAME source; anything else has neither. That is allowed only for
+ * protected mount points (/, /boot, /efi and below) and non-local types (proc,
+ * tmpfs, nfs, ...): a local filesystem it can't identify fails the whole
+ * inventory. A swap entry ("none" mount point) is reported at "/".
+ */
+const identified = (e: StorageInventory["fstab_entries"][number]) => e.filesystem_uuid !== null || e.device !== null;
+const label = (mountpoint: string) => (mountpoint === "/" ? "/ (or a swap entry)" : mountpoint);
+
 /**
  * /etc/fstab entries that name a disk no device carries: the disk may be
- * unplugged or failing. Only an entry the reader could identify (a filesystem
- * UUID or a device number) can be missing; one it could not (a pseudo
- * filesystem such as /proc, or a PARTUUID=/LABEL= entry it does not resolve)
- * proves nothing and is left out, as is one whose mount point a device is
- * mounted at right now.
+ * unplugged or failing. Only an identified entry can be missing, and only the
+ * entry's own filesystem UUID or device number answers it; that another
+ * device is mounted at the same place does not.
  */
 export function unmatchedFstab(inventory: StorageInventory): { mountpoint: string; uuid: string | null; managed: boolean }[] {
-  const mountedAt = new Set(inventory.devices.flatMap((d) => d.mounts.map((m) => m.mountpoint)));
   return inventory.fstab_entries
-    .filter((e) => e.filesystem_uuid !== null || e.device !== null)
-    .filter((e) => !mountedAt.has(e.mountpoint))
-    .filter((e) => !inventory.devices.some((d) => e.filesystem_uuid === d.filesystem_uuid || (e.device !== null && e.device.major === d.device.major && e.device.minor === d.device.minor)))
-    .map((e) => ({ mountpoint: e.mountpoint, uuid: e.filesystem_uuid, managed: e.managed }));
+    .filter(identified)
+    .filter((e) => !inventory.devices.some((d) => (e.filesystem_uuid !== null && e.filesystem_uuid === d.filesystem_uuid) || (e.device !== null && e.device.major === d.device.major && e.device.minor === d.device.minor)))
+    .map((e) => ({ mountpoint: label(e.mountpoint), uuid: e.filesystem_uuid, managed: e.managed }));
+}
+
+/**
+ * Mount points of /etc/fstab entries the reader could not identify (PARTUUID=,
+ * LABEL=, a pseudo filesystem): neither present nor missing, only unchecked.
+ */
+export function uncheckedFstab(inventory: StorageInventory): string[] {
+  return [...new Set(inventory.fstab_entries.filter((e) => !identified(e)).map((e) => label(e.mountpoint)))];
 }
 
 /** How a filesystem comes to be mounted, in plain words. */
