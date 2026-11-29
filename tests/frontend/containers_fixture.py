@@ -44,6 +44,7 @@ class ContainersHousehold(Household):
         self.queued = {}
         self.plans = 0
         self.log_calls = []
+        self.log_times = []  # time.monotonic() of each log read, beside log_calls
         self.storage_calls = 0
         self.overview_calls = 0
         self.hold_jobs = False
@@ -163,6 +164,7 @@ class ContainersHousehold(Household):
             tail = int(query.get("tail", ["100"])[0])
             assert 1 <= tail <= 200, tail
             self.log_calls.append(tail)
+            self.log_times.append(time.monotonic())
             return 200, self.logs(path.split("/")[4], tail)
         if path == "/api/v1/storage/container-dependencies":
             assert method == "GET" and not query

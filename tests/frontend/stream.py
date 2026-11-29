@@ -24,8 +24,11 @@ DevTools (document.hidden and a visibilitychange event); no page eval.
 
 import argparse
 import json
+import socket
+import ssl
 import sys
 import time
+import urllib.request
 from collections import Counter
 from pathlib import Path
 
@@ -76,13 +79,19 @@ def badge(page):
     return page.locator(".refresh-control .ui-badge").first
 
 
-def hold_badge(page, label, seconds):
-    """The badge says `label` throughout; returns the labels seen."""
+def hold_badge(page, label, seconds, until_done=None):
+    """The badge says `label` throughout `seconds`; with `until_done`, for as
+    long as it takes that to become true (at most `seconds`, then fail)."""
     seen = set()
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         seen.add(badge(page).inner_text().strip())
+        if until_done is not None and until_done():
+            break
         page.wait_for_timeout(150)
+    else:
+        if until_done is not None:
+            raise AssertionError(f"not within {seconds} s (badge said {seen})")
     assert seen == {label}, seen
     return seen
 
@@ -96,6 +105,30 @@ def until(page, predicate, seconds, what):
     raise AssertionError(f"never: {what}")
 
 
+def silent_connection(browser, checks, problems):
+    """The stream server keeps serving while a connection that never speaks
+    (as a browser preconnect can) is open: its handshake stalls only itself."""
+    fixture = ContainersHousehold(HOST)
+    server = serve(fixture)
+    silent = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+    try:
+        started = time.monotonic()
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE  # the throwaway self-signed certificate
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+        with opener.open(server.url, timeout=5) as response:
+            assert response.headers["Content-Type"] == "text/event-stream", response.headers
+            assert response.readline() == b"retry: 300\n"
+            response.readline()
+            assert response.readline() == b"event: snapshot\n"
+        elapsed = time.monotonic() - started
+        assert elapsed < 3, f"served after {elapsed:.1f} s"
+    finally:
+        silent.close()
+    checks.append(f"stream server: a silent open connection doesn't hold up others (served in {elapsed:.2f} s)")
+
+
 def live_path(browser, checks, problems):
     # The real framing: many snapshots per connection, no retry:, closed at 25 s;
     # the browser's own reconnect delay must fall inside the Live grace.
@@ -104,8 +137,12 @@ def live_path(browser, checks, problems):
     page = open_page(browser, problems, fixture)
     page.goto(f"{BASE}/")
     expect(badge(page)).to_have_text("Live", timeout=10_000)
-    hold_badge(page, "Live", 33)
-    assert len(real.connections) >= 2, "the server-closed connection was not reopened"
+    # Live throughout, for as long as it takes the browser to reopen the
+    # server-closed connection and get a snapshot on it (25 s + its ~3 s
+    # delay; 60 s allows a slow runner), then a little longer.
+    reopened = lambda: len(real.connections) >= 2 and real.connections[1]["events"] >= 1  # noqa: E731
+    hold_badge(page, "Live", 60, until_done=reopened)
+    hold_badge(page, "Live", 2)
     first, second = real.connections[0], real.connections[1]
     assert first["events"] >= 6, first  # one every 3 s over 25 s
     assert second["last_event_id"] and second["last_event_id"].isdigit(), second  # harmless: the core accepts ≤ 20 digits
@@ -307,7 +344,7 @@ def main():
             "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults",
         ])
         try:
-            for name, run in [("live_path", live_path), ("access", access), ("principals", principals), ("stable_order", stable_order), ("hidden_jobs", hidden_jobs)]:
+            for name, run in [("silent_connection", silent_connection), ("live_path", live_path), ("access", access), ("principals", principals), ("stable_order", stable_order), ("hidden_jobs", hidden_jobs)]:
                 if not args.only or name in args.only:
                     run(browser, checks, problems)
             assert not problems, problems

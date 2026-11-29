@@ -200,12 +200,24 @@ it, node strip-types needs it). Rules already there:
   other (paused…). Do not write another rule.
 - **Recreated containers.** The observer keeps a container it no longer sees
   as "missing"; when Compose recreates a service the old record sits beside
-  the new one of the same name. `withoutSuperseded` drops such records from
-  lists, counts and the health summary; a missing container with no
-  successor stays.
-- **fstab.** Only an /etc/fstab entry the storage reader identified (UUID or
-  device number) can be "missing"; PARTUUID/LABEL entries and pseudo
-  filesystems come without either and prove nothing.
+  the new one of the same name in the same project (or both standalone).
+  `withoutSuperseded` drops such records from lists, counts, the health
+  summary and the observer's stack grouping; a missing container with no
+  successor in its own project stays.
+- **fstab.** The storage reader (`crates/executor-storage/src/fstab.rs`)
+  identifies an entry by filesystem UUID or by the device number of a
+  `/dev/NAME` source. An identified entry is "missing" when no device has
+  that UUID or number; another filesystem mounted at its mount point does
+  not answer for it. The reader reports a swap entry at `/`, so an entry at
+  `/` is shown as "/ (or a swap entry)". Entries with neither are allowed
+  only for protected mount points (`/`, `/boot`, `/efi` and below) and
+  non-local types (proc, tmpfs, network); a local filesystem it can't
+  identify fails the whole inventory. Those are listed quietly as "not
+  checked against disks": neither present nor missing.
+- **Read errors.** `describeError` tells "couldn't reach the host" (no
+  answer) from "came back in a form this page can't read" (a strict decoder
+  refused it, or the body wasn't JSON), keeping the decoder's message for
+  support. History for another range than asked is such an error.
 - unknown values stay "Unknown".
 
 Data the overview does not carry (stacks inventory, jobs, alerts, mounts,
@@ -256,9 +268,13 @@ server still enforces every grant; the UI only hides what would be refused.
 - **Mutations** stay plan → approve → queue in their controllers; pages only
   mount them.
 - **Strict decoders**: every client decodes its responses, the overview,
-  stream snapshot and history included. The stack inventory holds up to 64
-  Engine containers (16 is the cap of one whole-stack action, not of the
-  inventory). Container and stack job lists are still cast (follow-up).
+  stream snapshot and history included. Every stack inventory bound is the
+  core's (`crates/domain/src/deployment/discovery.rs`, cited in
+  `stack-inventory-client.ts`): 8 stacks, 16 declared services, 64 Engine
+  containers in all (members plus omitted); counts, outside projects and
+  their services are bounded only through those. 16 is also the cap of one
+  whole-stack action, never of the inventory. Container and stack job lists
+  are still cast (follow-up).
 - **Accessibility**: one `<h1>` per page; native `<dialog>` with
   `containFocus` for modals (the drawer uses the same); `aria-pressed` on
   toggles; `aria-current="page"` on the current link; captions on tables;
@@ -345,7 +361,13 @@ server still enforces every grant; the UI only hides what would be refused.
   framed like the core (several `event: snapshot` / `id:` / `data:` events
   per connection, one every few seconds, no `retry:`, server close after
   25 s), with a time-compressed variant. `stream.py` routes the page's
-  stream request to it.
+  stream request to it. Each connection's TLS handshake runs in its own
+  thread, so a connection that never speaks holds up nothing else.
+- Timing: assert intervals from timestamps the fixture records (e.g.
+  `log_times` beside `log_calls`), and hold a state until the awaited event
+  has happened (with a generous cap), never for a fixed time that a slow
+  runner can overrun. `history_answer` makes the fixture answer history
+  wrongly (another range, a malformed body).
 - Real data, locally only: `tests/frontend/recorded.py --recorded FILE
   --screens DIR` renders every page against a recorded payload file (GETs
   from it, mutations refused). Recordings of a real host are private: keep
@@ -438,9 +460,11 @@ rendering a real host.
 0. **Superseded and unresolved records.** The observer keeps a recreated
    container's old record as "missing" indefinitely, and the storage
    inventory reports PARTUUID/LABEL fstab entries with neither UUID nor
-   device. The UI works around both; the backend could drop superseded
-   container records and resolve PARTUUID/LABEL so a missing disk mounted
-   that way can be reported.
+   device (allowed only for protected mount points and non-local types).
+   The UI works around both; the backend could drop superseded container
+   records, resolve PARTUUID/LABEL so a missing root or boot disk mounted
+   that way can be checked, and report swap entries as swap rather than at
+   `/`.
 
 
 1. **Alerts on the Overview.** The overview carries no alert state, so the

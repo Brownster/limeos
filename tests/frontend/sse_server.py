@@ -30,7 +30,6 @@ class StreamServer:
         self.lifetime = lifetime
         self.interval = interval
         self.retry = retry
-        self.refuse = None  # an HTTP status to answer with instead of a stream
         self.connections = []  # one dict per connection: started, last_event_id, events
         self.revision = 100
         self._stop = threading.Event()
@@ -53,14 +52,6 @@ class StreamServer:
                     return
                 record = {"started": time.monotonic(), "last_event_id": self.headers.get("Last-Event-ID"), "events": 0}
                 server.connections.append(record)
-                if server.refuse:
-                    body = json.dumps({"code": "unavailable", "message": "Stream refused by the fixture", "retry": True, "audit_id": "fixture-stream"}).encode()
-                    self.send_response(server.refuse)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-store")
@@ -81,11 +72,28 @@ class StreamServer:
                 # The server ends the connection, as the core does after its lifetime.
                 self.close_connection = True
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.httpd.daemon_threads = True
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        self.httpd.socket = context.wrap_socket(self.httpd.socket, server_side=True)
+
+        class TLSServer(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def finish_request(self, request, client_address):
+                # The TLS handshake runs here, in this connection's own thread,
+                # not in accept() on the one serving thread: a connection that
+                # never speaks (a browser preconnect) stalls only itself.
+                request.settimeout(10)
+                try:
+                    tls = context.wrap_socket(request, server_side=True)
+                except (ssl.SSLError, OSError):
+                    return
+                tls.settimeout(None)
+                try:
+                    self.RequestHandlerClass(tls, client_address, self)
+                finally:
+                    self.shutdown_request(tls)
+
+        self.httpd = TLSServer(("127.0.0.1", 0), Handler)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()

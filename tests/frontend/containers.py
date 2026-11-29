@@ -16,6 +16,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 from urllib.parse import urlsplit
@@ -275,11 +276,17 @@ def desktop(browser, checks, problems, screens):
     wrap.click()
     expect(logs.locator(".container-logs")).to_have_class(re.compile(r"\bnowrap\b"))
     auto = logs.get_by_role("button", name="Auto-refresh off")
+    before = len(fixture.log_times)
+    switched = time.monotonic()
     auto.click()
     logs.get_by_role("button", name="Auto-refresh on").wait_for()
-    # One auto-refresh read every 5 s: at least one more within ~8 s, and not a burst.
-    settle(page, lambda: len(fixture.log_calls) - calls >= 4, True, "an auto-refresh read")
-    assert len(fixture.log_calls) - calls <= 5, fixture.log_calls[calls:]
+    # One read every 5 s, timed where the fixture receives them: no read at
+    # once, the first about 5 s after switching on, the next about 5 s later.
+    settle(page, lambda: len(fixture.log_times) - before >= 2, True, "two auto-refresh reads", timeout=16000)
+    first, second = fixture.log_times[before:before + 2]
+    assert 4.0 <= first - switched <= 7.0, f"first auto-refresh read {first - switched:.1f} s after switching on"
+    assert 4.0 <= second - first <= 6.5, f"auto-refresh reads {second - first:.1f} s apart"
+    assert fixture.log_calls[before:before + 2] == [50, 50], fixture.log_calls[before:]
     shot(page, screens, "logs-1440.png", full=False)
     page.keyboard.press("Escape")
     logs.wait_for(state="hidden")
