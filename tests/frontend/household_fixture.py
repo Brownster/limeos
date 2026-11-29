@@ -442,6 +442,18 @@ class Household:
         self.mutations = []
         self.intercepts = {}
         self.held = []
+        # The observation stream: "refuse" (503, the default), "serve" (one
+        # snapshot per connection, then the server ends it, as the real 25 s
+        # rotation does, time-compressed by the SSE retry field), or an HTTP
+        # status to refuse with (429…).
+        self.stream_mode = "refuse"
+        self.stream_retry_ms = 800
+        # An HTTP status /overview (and the stream) answers with instead of data: 401, 403.
+        self.overview_status = None
+        # The session a later sign-in returns (another principal); None keeps the current one.
+        self.next_session = None
+        # A function applied to every overview (GET and stream), e.g. to send a malformed one.
+        self.overview_patch = None
         self.overview_down = False
         # Stack inventory: "household" (default), "wire" (the Rust-bound
         # fixture), "reader_down" or "error".
@@ -472,10 +484,17 @@ class Household:
             return 200, self.session
         if path == "/api/v1/auth/login" and method == "POST":
             self.signed_in = True
+            if self.next_session:
+                self.session, self.next_session = self.next_session, None
             return 200, self.session
         if path == "/api/v1/auth/logout" and method == "POST":
             self.signed_in = False
             return 204, None
+        if path == "/api/v1/overview" and self.overview_status:
+            return self.overview_status, {
+                "code": {401: "unauthenticated", 403: "forbidden"}.get(self.overview_status, "unavailable"),
+                "message": "Refused by the fixture", "retry": False, "audit_id": "fixture-overview-status",
+            }
         if path == "/api/v1/overview":
             if self.overview_down:
                 return 503, {
@@ -484,7 +503,7 @@ class Household:
                     "retry": True,
                     "audit_id": "fixture-overview",
                 }
-            return 200, overview(stale_docker=self.stale_docker, stale_host=self.stale_host, docker_warnings=self.docker_warnings)
+            return 200, self.current_overview()
         if path == "/api/v1/observations/stream":
             return 503, {
                 "code": "unavailable",
@@ -598,6 +617,21 @@ class Household:
                 return actions.pop(0)
         return None
 
+    def current_overview(self):
+        value = overview(stale_docker=self.stale_docker, stale_host=self.stale_host, docker_warnings=self.docker_warnings)
+        return self.overview_patch(value) if self.overview_patch else value
+
+    def serve_stream(self, route):
+        status = self.overview_status or (401 if not self.signed_in else None)
+        if isinstance(self.stream_mode, int):
+            status = self.stream_mode
+        if status:
+            route.fulfill(status=status, content_type="application/json",
+                          body=json.dumps({"code": "unavailable", "message": "Stream refused by the fixture", "retry": True, "audit_id": "fixture-stream"}))
+            return
+        body = f"retry: {self.stream_retry_ms}\nevent: snapshot\ndata: {json.dumps(self.current_overview())}\n\n"
+        route.fulfill(status=200, headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"}, body=body)
+
     def release(self):
         """Answer every held request now."""
         held, self.held = self.held, []
@@ -616,6 +650,9 @@ class Household:
             if request.method != "GET":
                 # Every mutating call, with the CSRF header it carried.
                 self.mutations.append({"path": path, "method": request.method, "body": body, "csrf": request.headers.get("x-csrf-token")})
+            if path == "/api/v1/observations/stream" and self.stream_mode != "refuse":
+                self.serve_stream(route)
+                return
             action = self.intercept_for(request.method, path)
             if action == "hold":
                 self.held.append((route, path, request.method, parse_qs(url.query), body))

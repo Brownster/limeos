@@ -51,6 +51,10 @@ class ContainersHousehold(Household):
     def resource(self, identifier):
         return next(c for c in self.containers if c["id"] == identifier)
 
+    def current_overview(self):
+        value = self.overview()
+        return self.overview_patch(value) if self.overview_patch else value
+
     def overview(self):
         value = household_overview(stale_docker=self.stale_docker, stale_host=self.stale_host, docker_warnings=self.docker_warnings)
         others = [r for r in value["resources"] if r["kind"] != "container"]
@@ -132,9 +136,9 @@ class ContainersHousehold(Household):
     def api(self, path, method, query, body):
         if path == "/api/v1/overview":
             self.overview_calls += 1
-            if self.overview_down:
+            if self.overview_down or self.overview_status:
                 return super().api(path, method, query, body)
-            return 200, self.overview()
+            return 200, self.current_overview()
         if path == "/api/v1/container/plans" and method == "POST":
             return 201, self.proposal(body)
         if path.startswith("/api/v1/container/plans/") and path.endswith("/approval"):

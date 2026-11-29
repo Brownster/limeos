@@ -223,7 +223,8 @@ def logout():
 
 def account_text():
     """'<principal> · <role>', as the old header's account line read."""
-    return js("const a=document.querySelector('.account');return a?a.querySelector('.account-name').textContent+' · '+a.querySelector('.account-role').textContent:''")
+    # The sidebar's account block: the navigation drawer holds a second copy while it is open.
+    return js("const a=document.querySelector('.sidebar .account');return a?a.querySelector('.account-name').textContent+' · '+a.querySelector('.account-role').textContent:''")
 
 
 def home(user=ADMIN):
@@ -241,6 +242,8 @@ def home(user=ADMIN):
 
 
 def stacks_view():
+    # The stack operations section renders only for operators and administrators,
+    # and only while there are jobs or attention entries to list (as here).
     if js("return location.pathname") != "/stacks":
         browser.follow(driver, "Stacks")
     ready("section[aria-labelledby='stack-operations-heading']")

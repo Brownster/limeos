@@ -153,6 +153,7 @@ jobs:
           /tmp/limeos-browser-check/bin/python tests/frontend/stack_cards.py --output /tmp/limeos-stack-cards-browser
           /tmp/limeos-browser-check/bin/python tests/frontend/storage_page.py --output /tmp/limeos-storage-browser
           /tmp/limeos-browser-check/bin/python tests/frontend/integration.py --output /tmp/limeos-integration-browser
+          /tmp/limeos-browser-check/bin/python tests/frontend/stream.py --output /tmp/limeos-stream-browser
       - name: Deliberate release-gate rejection probes
         run: python3 scripts/test_gates.py
       # Candidates: published by the publish job once the soak passed too.
