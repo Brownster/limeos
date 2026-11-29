@@ -126,6 +126,7 @@ def desktop(browser, checks, problems, screens):
     show.get_by_role("button", name="Running").click()
     search.fill("media")
     shot(page, screens, "filtered-1440.png")
+    page.wait_for_url(re.compile(r"filter=running.*q=media"))  # the URL is written once typing pauses
     page.reload()
     page.locator("a.container-name").first.wait_for()
     assert page.get_by_role("group", name="Show").get_by_role("button", name="Running").get_attribute("aria-pressed") == "true"
