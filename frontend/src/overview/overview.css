@@ -231,7 +231,16 @@
   font: var(--text-xs) var(--font-mono);
   color: var(--dim);
 }
+.attention-reason {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--dim);
+}
 .attention-link .ui-badge { margin-left: auto; }
+@media (max-width: 479px) {
+  .attention-reason { display: none; }
+}
 
 /* History */
 .section-head {

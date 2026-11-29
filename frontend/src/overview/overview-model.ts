@@ -8,6 +8,7 @@
  */
 import type { Freshness, Overview, Resource } from "../../../contracts/generated/types";
 import { containerHref, stackHref } from "../app/links.ts";
+import { attentionReason, stacksWithRunning } from "../containers/container-model.ts";
 
 export type MetricTone = "success" | "warning" | "danger" | "neutral";
 export type MetricKey = "cpu" | "memory" | "disk" | "temperature";
@@ -47,7 +48,8 @@ export function sourceStale(source: Freshness, now: number): boolean {
 }
 
 export interface WorkloadCounts {
-  containers: { total: number; running: number; stopped: number; unhealthy: number };
+  /** `attention` follows the Containers page's rule (containers/container-model.ts attentionReason). */
+  containers: { total: number; running: number; stopped: number; attention: number };
   stacks: { total: number; running: number; partial: number; stopped: number };
 }
 
@@ -56,17 +58,28 @@ export function containerUnhealthy(r: Resource): boolean {
   return r.health === "unhealthy" || r.status === "restarting" || r.status === "dead";
 }
 
+/**
+ * Containers needing attention, with the reason, by the Containers page's
+ * rule; the overview carries no jobs, so a stuck operation is not counted here.
+ */
+export function containersNeedingAttention(resources: Resource[]): { resource: Resource; reason: string }[] {
+  const containers = resources.filter((r) => r.kind === "container");
+  const running = stacksWithRunning(containers);
+  return containers
+    .map((resource) => ({ resource, reason: attentionReason(resource, running) }))
+    .filter((row): row is { resource: Resource; reason: string } => row.reason !== null);
+}
+
 export function workloadCounts(resources: Resource[]): WorkloadCounts {
   const containers = resources.filter((r) => r.kind === "container");
   const stacks = resources.filter((r) => r.kind === "stack");
-  const unhealthy = containers.filter(containerUnhealthy).length;
   const running = containers.filter((r) => r.status === "running").length;
   return {
     containers: {
       total: containers.length,
       running,
-      unhealthy,
-      stopped: containers.filter((r) => r.status !== "running" && !containerUnhealthy(r)).length,
+      stopped: containers.length - running,
+      attention: containersNeedingAttention(resources).length,
     },
     stacks: {
       total: stacks.length,
@@ -120,12 +133,14 @@ export function healthSummary(overview: Overview | null, now: number, readFailed
       });
     }
   }
+  const attention = new Map(containersNeedingAttention(overview.resources).map((row) => [row.resource.id, row.reason]));
   for (const r of overview.resources) {
     if (r.status === "missing") {
       const storage = r.kind === "disk" || r.kind === "partition" || r.kind === "pool";
       issues.push({ id: `missing:${r.id}`, tone: storage ? "danger" : "warning", path: storage ? "/storage" : r.kind === "stack" ? stackHref(r.name) : containerHref(r.name), label: `${r.name} (${r.kind}) is missing` });
-    } else if (r.kind === "container" && containerUnhealthy(r)) {
-      issues.push({ id: `container:${r.id}`, tone: "warning", path: containerHref(r.name), label: `${r.name} is ${r.health === "unhealthy" ? "unhealthy" : r.status}` });
+    } else if (r.kind === "container" && attention.has(r.id)) {
+      const label = containerUnhealthy(r) ? `${r.name} is ${r.health === "unhealthy" ? "unhealthy" : r.status}` : `${r.name} stopped while the rest of its stack runs`;
+      issues.push({ id: `container:${r.id}`, tone: "warning", path: containerHref(r.name), label });
     } else if (r.kind === "stack" && r.status === "degraded") {
       issues.push({ id: `stack:${r.id}`, tone: "warning", path: stackHref(r.name), label: `${r.name} stack is only partly running` });
     } else if (r.status === "ambiguous") {
@@ -150,7 +165,7 @@ export function healthSummary(overview: Overview | null, now: number, readFailed
   const count = issues.filter((i) => i.tone !== "neutral").length;
   const gaps = unknown ? " Some readings are missing or out of date, so there may be more." : "";
   if (danger) return { state: "critical", title: "Needs attention now", detail: `${count} ${count === 1 ? "problem" : "problems"} found.${gaps}`, issues };
-  if (warning) return { state: "attention", title: "Something needs a look", detail: `${count} ${count === 1 ? "thing" : "things"} to review.${gaps}`, issues };
+  if (warning) return { state: "attention", title: "Something needs attention", detail: `${count} ${count === 1 ? "thing" : "things"} to review.${gaps}`, issues };
   if (unknown) return { state: "unknown", title: "Status partly unknown", detail: "Nothing looks wrong in what LimeOS can see, but some readings are missing or out of date.", issues };
   return { state: "healthy", title: "All systems normal", detail: "Every source is current; metrics, containers and storage look fine.", issues };
 }

@@ -113,8 +113,16 @@ test("workload counts from resources", () => {
     resource({ kind: "stack", name: "s1", status: "running" }), resource({ kind: "stack", name: "s2", status: "degraded" }),
     resource({ kind: "stack", name: "s3", status: "stopped" }), resource({ kind: "disk", name: "sda", status: "unmounted" }),
   ]);
-  assert.deepEqual(counts, { containers: { total: 5, running: 2, unhealthy: 2, stopped: 2 }, stacks: { total: 3, running: 1, partial: 1, stopped: 1 } });
-  assert.deepEqual(workloadCounts([]), { containers: { total: 0, running: 0, unhealthy: 0, stopped: 0 }, stacks: { total: 0, running: 0, partial: 0, stopped: 0 } });
+  // Stopped is "not running", and attention follows the Containers page's rule.
+  assert.deepEqual(counts, { containers: { total: 5, running: 2, stopped: 3, attention: 2 }, stacks: { total: 3, running: 1, partial: 1, stopped: 1 } });
+  assert.deepEqual(workloadCounts([]), { containers: { total: 0, running: 0, stopped: 0, attention: 0 }, stacks: { total: 0, running: 0, partial: 0, stopped: 0 } });
+  // An exited member beside running siblings needs attention; a wholly stopped stack does not.
+  const stack = (name, status) => resource({ name, status, parent: "stack:media" });
+  assert.equal(workloadCounts([stack("a", "running"), stack("b", "exited")]).containers.attention, 1);
+  assert.equal(workloadCounts([stack("a", "exited"), stack("b", "exited")]).containers.attention, 0);
+  const lidarr = healthSummary(overview({ resources: [stack("jellyfin", "running"), stack("lidarr", "exited")] }), NOW);
+  assert.equal(lidarr.issues[0].label, "lidarr stopped while the rest of its stack runs");
+  assert.equal(lidarr.issues[0].path, "/containers?container=lidarr");
 });
 
 test("errors: friendly copy first, reference kept for support", () => {

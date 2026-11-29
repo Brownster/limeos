@@ -37,14 +37,14 @@ function OwnedHealthSchedules({ csrf, expired, reauthenticate }: { csrf: string;
   const saving = state.mutations.schedules.pending;
   return <div id="health-schedules-panel">
     <p className="notice">Save or pause schedules here. Each schedule shows whether automatic container checks are enabled. Health coverage remains partial.</p>
-    <button disabled={state.schedules.loading || permission.pending} onClick={() => { void schedules.refresh(); }}>Refresh schedules</button>
+    <button type="button" className="quiet compact" disabled={state.schedules.loading || permission.pending} onClick={() => { void schedules.refresh(); }}>Refresh schedules</button>
     <AutomationReadStatus state={state} kinds={["schedules"]} />
     <AutomationView showAlerts={false} schedules={state.schedules.page} alerts={null} canManage={true}
       busy={saving} disabled={!fresh || permission.pending || state.mutations.schedules.denied} error={state.mutations.schedules.error}
       create={input => { if (!enablement.getSnapshot().pending) void schedules.mutate("schedules", signal => automationClient.create(input, csrf, signal)); }}
       pause={row => { if (!enablement.getSnapshot().pending) void schedules.mutate("schedules", signal => automationClient.pause(row, csrf, signal)); }}
       moreSchedules={() => { void schedules.next("schedules"); }} moreAlerts={() => {}} />
-    {state.schedules.after && <button disabled={state.schedules.loading || permission.pending} onClick={() => { void schedules.first("schedules"); }}>First schedules</button>}
+    {state.schedules.after && <button type="button" className="quiet compact" disabled={state.schedules.loading || permission.pending} onClick={() => { void schedules.first("schedules"); }}>First schedules</button>}
     <section aria-labelledby="schedule-permission-heading">
       <h2 id="schedule-permission-heading">Scheduling permission</h2>
       <p>Use your current password to enable health scheduling for your account. Enabling a new permission requires signing in again.</p>

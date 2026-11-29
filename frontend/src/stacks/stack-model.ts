@@ -124,7 +124,7 @@ export function memberTone(status: string, health: string | null, running: boole
  * `previous`, the inventory's own state is a past observation.
  */
 export function serviceRows(services: readonly StackServiceView[], index: Map<string, Resource>, { live, previous }: { live: boolean; previous: boolean }): ServiceRow[] {
-  return services.map((service) => ({
+  return stoppedBesideRunning(services.map((service) => ({
     name: service.name,
     declared: service.declared,
     running: service.counts && !previous ? service.counts.running : null,
@@ -150,7 +150,18 @@ export function serviceRows(services: readonly StackServiceView[], index: Map<st
         startedAt: member.container.started_at,
       };
     }),
-  }));
+  })));
+}
+
+/**
+ * The Containers page's rule (containers/container-model.ts attentionReason):
+ * a member that exited while another member of its stack runs needs
+ * attention, so it is drawn in the warning tone, not as a quiet stop.
+ */
+function stoppedBesideRunning(rows: ServiceRow[]): ServiceRow[] {
+  const members = rows.flatMap((row) => row.members);
+  if (!members.some((m) => m.state === "running")) return rows;
+  return rows.map((row) => ({ ...row, members: row.members.map((m) => (m.state === "exited" && m.tone === "neutral" ? { ...m, tone: "warning" as Tone } : m)) }));
 }
 
 /** Members whose container reports a failing health check or is restarting. */

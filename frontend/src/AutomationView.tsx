@@ -35,7 +35,7 @@ export function AutomationView({ schedules, alerts, canManage, create, pause, mo
           {row.last_occurrence && <small>Latest occurrence · {new Date(row.last_occurrence.key.due * 1000).toISOString()}<br />{row.last_occurrence.outcome.outcome === "job" ? `Job ${row.last_occurrence.outcome.id} · ${row.last_occurrence.outcome.state.replaceAll("_", " ")}` : row.last_occurrence.outcome.outcome}</small>}</td>
         <td>{canManage && <button aria-label={`${row.schedule.paused ? "Resume" : "Pause"} ${row.schedule.id}`} disabled={blocked || !pause} onClick={() => { if (!blocked) pause?.(row); }}>{row.schedule.paused ? "Resume" : "Pause"} {scheduleReference(row.schedule.id)}</button>}</td>
       </tr>)}{schedules?.items.length === 0 && <tr><td colSpan={4}>No schedules on this page.</td></tr>}{!schedules && <tr><td colSpan={4}>Schedule data is unavailable.</td></tr>}</tbody></table></div>
-    {schedules?.next && <button onClick={moreSchedules} disabled={busy}>Next schedules</button>}
+    {schedules?.next && <button type="button" className="quiet compact" onClick={moreSchedules} disabled={busy}>Next schedules</button>}
     {canManage && <form onSubmit={event => {
       event.preventDefault();
       if (blocked) return;
@@ -55,7 +55,7 @@ export function AutomationView({ schedules, alerts, canManage, create, pause, mo
     {showAlerts && <><h3>Active alerts</h3><ul>{alerts?.items.filter(row => row.incident.phase === "open").map(row => <li key={row.key}><strong>{row.key}</strong>{row.incident.phase === "open" && <p>{row.incident.summary} <span className="badge warning">{row.incident.severity}</span></p>}</li>)}</ul>
     {!alerts && <p>Alert data is unavailable.</p>}
     {alerts?.items.every(row => row.incident.phase !== "open") && <p>No active alerts on this page.</p>}
-    {alerts?.next && <button onClick={moreAlerts}>Next alerts</button>}</>}
+    {alerts?.next && <button type="button" className="quiet compact" onClick={moreAlerts}>Next alerts</button>}</>}
   </section>;
 }
 function clock(value: number): string { return `${Math.floor(value / 60).toString().padStart(2, "0")}:${(value % 60).toString().padStart(2, "0")}`; }
@@ -104,20 +104,20 @@ function OwnedAutomationPanel({ csrf, canManage, canAcknowledge, expired }: {
   const changed = () => { void controller.refresh(); };
   const fresh = (kind: PageKind) => state[kind].page !== null && !state[kind].loading && !state[kind].stale && !state[kind].error;
   return <>
-    <button onClick={changed} disabled={state.schedules.loading && state.alerts.loading && state.notifications.loading}>Refresh automation</button>
+    <button type="button" className="quiet compact" onClick={changed} disabled={state.schedules.loading && state.alerts.loading && state.notifications.loading}>Refresh automation</button>
     <AutomationReadStatus state={state} />
     <AutomationView schedules={state.schedules.page} alerts={state.alerts.page} canManage={canManage} disabled={!fresh("schedules") || state.mutations.schedules.denied}
       busy={state.mutations.schedules.pending} error={state.mutations.schedules.error}
       create={definition => { if (canManage) void controller.mutate("schedules", signal => automationClient.create(definition, csrf, signal)); }}
       pause={row => { if (canManage) void controller.mutate("schedules", signal => automationClient.pause(row, csrf, signal)); }}
       moreSchedules={() => { void controller.next("schedules"); }} moreAlerts={() => { void controller.next("alerts"); }} />
-    {state.schedules.after && <button disabled={state.schedules.loading} onClick={() => { void controller.first("schedules"); }}>First schedules</button>}
-    {state.alerts.after && <button disabled={state.alerts.loading} onClick={() => { void controller.first("alerts"); }}>First alerts</button>}
+    {state.schedules.after && <button type="button" className="quiet compact" disabled={state.schedules.loading} onClick={() => { void controller.first("schedules"); }}>First schedules</button>}
+    {state.alerts.after && <button type="button" className="quiet compact" disabled={state.alerts.loading} onClick={() => { void controller.first("alerts"); }}>First alerts</button>}
     <NotificationsView value={state.notifications.page} canAcknowledge={canAcknowledge} disabled={!fresh("notifications") || state.mutations.notifications.denied}
       busy={state.mutations.notifications.pending} error={state.mutations.notifications.error}
       acknowledge={row => { if (canAcknowledge) void controller.mutate("notifications", signal => automationClient.acknowledge(row, csrf, signal)); }}
       more={() => { void controller.next("notifications"); }} />
-    {state.notifications.after && <button disabled={state.notifications.loading} onClick={() => { void controller.first("notifications"); }}>First notifications</button>}
+    {state.notifications.after && <button type="button" className="quiet compact" disabled={state.notifications.loading} onClick={() => { void controller.first("notifications"); }}>First notifications</button>}
   </>;
 }
 export function AutomationReadStatus({ state, kinds = ["schedules", "alerts", "notifications"] }: { state: AutomationState; kinds?: readonly PageKind[] }) {

@@ -152,7 +152,7 @@ function SummaryBand({ value, summary, unhealthy, current }: { value: StackInven
         label="Service containers running" valueText={services ? `${services.running} of ${services.total} running` : "Unknown"} />
     </div>
     <div className="summary-cell">
-      <p className="summary-label">Needs a look</p>
+      <p className="summary-label">Needs attention</p>
       <p className={`summary-value ${unhealthy > 0 ? "tone-text-danger" : notRunning ? "tone-text-warning" : ""}`}>{services === null ? "Unknown" : unhealthy + (notRunning ?? 0) === 0 ? "Nothing" : unhealthy + (notRunning ?? 0)}</p>
       <p className="summary-note">{services === null ? "counts are unknown" : [unhealthy ? `${unhealthy} unhealthy` : "", notRunning ? `${notRunning} not running` : ""].filter(Boolean).join(" · ") || "every service container is up"}</p>
     </div>

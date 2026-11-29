@@ -16,7 +16,7 @@ export function NotificationsView({ value, canAcknowledge, acknowledge, more, er
         <td>{row.acknowledged_at !== null ? "Acknowledged" : canAcknowledge && row.delivery.state === "delivered" ? <button aria-label={`Acknowledge ${row.event.event} for ${row.event.key}`} disabled={busy || disabled || !acknowledge} onClick={() => { if (!busy && !disabled) acknowledge?.(row); }}>Acknowledge</button> : row.delivery.state === "delivered" ? "Unacknowledged" : "Awaiting verified delivery"}</td></tr>)}
       {value?.items.length === 0 && <tr><td colSpan={3}>No notifications on this page.</td></tr>}
       {!value && <tr><td colSpan={3}>Notification data is unavailable.</td></tr>}
-    </tbody></table></div>{value?.next && <button disabled={busy} onClick={more}>Next notifications</button>}
+    </tbody></table></div>{value?.next && <button type="button" className="quiet compact" disabled={busy} onClick={more}>Next notifications</button>}
   </section>;
 }
 function RecordedTime({ at }: { at: number }) {

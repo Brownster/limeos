@@ -5,7 +5,7 @@ import { containerHref } from "../app/links";
 import { Icon, type IconName } from "../ui/icons";
 import { Badge, Card, CardTitle, MetricBar, Stat, StatusBadge, type Tone } from "../ui/primitives";
 import { formatCelsius, formatDuration, formatLoad, formatPercent } from "../ui/format";
-import { containerUnhealthy, metricBarValue, metricTone, sourceStale, toneWord, workloadCounts, type HealthSummary, type MetricKey, type MetricTone } from "./overview-model";
+import { containersNeedingAttention, containerUnhealthy, metricBarValue, metricTone, sourceStale, toneWord, workloadCounts, type HealthSummary, type MetricKey, type MetricTone } from "./overview-model";
 
 const bannerIcon: Record<HealthSummary["state"], IconName> = { healthy: "ok", attention: "warning", critical: "critical", unknown: "unknown" };
 const bannerTone: Record<HealthSummary["state"], Tone> = { healthy: "success", attention: "warning", critical: "danger", unknown: "neutral" };
@@ -92,18 +92,17 @@ export function HostFacts({ host }: { host: HostMetrics | null }) {
 
 export function Workloads({ value, dockerStale }: { value: Overview; dockerStale: boolean }) {
   const { containers, stacks } = workloadCounts(value.resources);
-  const attention = value.resources
-    .filter((r) => r.kind === "container" && (r.status !== "running" || containerUnhealthy(r)))
-    .sort((a, b) => Number(containerUnhealthy(b)) - Number(containerUnhealthy(a)) || a.name.localeCompare(b.name));
+  const attention = containersNeedingAttention(value.resources)
+    .sort((a, b) => Number(containerUnhealthy(b.resource)) - Number(containerUnhealthy(a.resource)) || a.resource.name.localeCompare(b.resource.name));
   return (
     <Card as="section" aria-labelledby="workloads-title">
       <CardTitle icon="activity" id="workloads-title" actions={<Badge tone={dockerStale ? "warning" : "neutral"}>{dockerStale ? "out of date" : "current"}</Badge>}>Workloads</CardTitle>
       <div className="workloads">
-        <Link to="/containers" className="stat-link" aria-label={`Containers: ${containers.total} in total, ${containers.running} running, ${containers.unhealthy} unhealthy, ${containers.stopped} stopped`}>
+        <Link to="/containers" className="stat-link" aria-label={`Containers: ${containers.total} in total, ${containers.running} running, ${containers.stopped} stopped, ${containers.attention} need attention`}>
           <Stat label="Containers" icon="containers" value={containers.total}>
             <Badge tone="success">{containers.running} running</Badge>
-            <Badge tone={containers.unhealthy ? "danger" : "neutral"}>{containers.unhealthy} unhealthy</Badge>
-            <Badge tone={containers.stopped ? "warning" : "neutral"}>{containers.stopped} stopped</Badge>
+            <Badge tone="neutral">{containers.stopped} stopped</Badge>
+            <Badge tone={containers.attention ? "warning" : "neutral"}>{containers.attention} need attention</Badge>
           </Stat>
         </Link>
         <Link to="/stacks" className="stat-link" aria-label={`Stacks: ${stacks.total} in total, ${stacks.running} running, ${stacks.partial} partly running, ${stacks.stopped} stopped`}>
@@ -116,13 +115,14 @@ export function Workloads({ value, dockerStale }: { value: Overview; dockerStale
       </div>
       {attention.length > 0 && (
         <div className="attention-list">
-          <h3>Not running as expected</h3>
+          <h3>Needs attention</h3>
           <ul>
-            {attention.slice(0, 5).map((r) => (
+            {attention.slice(0, 5).map(({ resource: r, reason }) => (
               <li key={r.id}>
-                <Link to={containerHref(r.name)} className="attention-link">
+                <Link to={containerHref(r.name)} className="attention-link" title={reason}>
                   <span className="attention-name">{r.name}</span>
                   {r.parent?.startsWith("stack:") && <span className="attention-stack">{r.parent.slice(6)}</span>}
+                  <span className="attention-reason">{reason}</span>
                   <StatusBadge tone={containerUnhealthy(r) ? "danger" : "warning"} label={r.health === "unhealthy" ? "unhealthy" : r.status} />
                 </Link>
               </li>

@@ -117,7 +117,7 @@ def desktop_checks(browser, checks, problems, screens):
     # Overview: banner, metric cards, facts and counts from the fixture.
     page.goto(f"{BASE}/")
     banner = page.locator(".health-banner")
-    banner.get_by_role("heading", name="Something needs a look").wait_for()
+    banner.get_by_role("heading", name="Something needs attention").wait_for()
     text = banner.inner_text()
     for fragment in ["transmission is unhealthy", "media stack is only partly running", "Root disk is high: 78.9%"]:
         assert fragment in text, text
@@ -127,7 +127,7 @@ def desktop_checks(browser, checks, problems, screens):
     disk = page.get_by_role("progressbar", name="Root disk")
     assert disk.get_attribute("aria-valuenow") == "79"
     workloads = page.locator('section[aria-labelledby="workloads-title"]').inner_text()
-    for fragment in ["7 running", "1 unhealthy", "1 stopped", "1 partly running"]:
+    for fragment in ["7 running", "1 stopped", "2 need attention", "1 partly running", "lidarr"]:
         assert fragment in workloads, workloads
     assert page.get_by_text("Live", exact=True).count() == 0  # the fixture has no stream
     page.get_by_text("Updated ", exact=False).first.wait_for()

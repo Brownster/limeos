@@ -32,15 +32,15 @@ function OwnedHistory({ csrf, expired }: { csrf: string; expired: () => void }) 
   const fresh = notes.page !== null && !notes.loading && !notes.stale && !notes.error;
   return <div id="health-history-panel">
     <p className="notice">Recorded alerts and in-app notifications. Refresh to read the latest state. Health coverage remains partial.</p>
-    <button disabled={state.alerts.loading && notes.loading} onClick={() => { void controller.refresh(); }}>Refresh alert history</button>
+    <button type="button" className="quiet compact" disabled={state.alerts.loading && notes.loading} onClick={() => { void controller.refresh(); }}>Refresh alert history</button>
     <AutomationReadStatus state={state} kinds={["alerts", "notifications"]} />
     <RecordedAlerts value={state.alerts.page} busy={state.alerts.loading} more={() => { void controller.next("alerts"); }} />
-    {state.alerts.after && <button disabled={state.alerts.loading} onClick={() => { void controller.first("alerts"); }}>First alerts</button>}
+    {state.alerts.after && <button type="button" className="quiet compact" disabled={state.alerts.loading} onClick={() => { void controller.first("alerts"); }}>First alerts</button>}
     <NotificationsView value={notes.page} canAcknowledge={true} disabled={!fresh || mutation.denied}
       busy={mutation.pending} error={mutation.error}
       acknowledge={row => { void controller.mutate("notifications", signal => automationClient.acknowledge(row, csrf, signal)); }}
       more={() => { void controller.next("notifications"); }} />
-    {notes.after && <button disabled={notes.loading} onClick={() => { void controller.first("notifications"); }}>First notifications</button>}
+    {notes.after && <button type="button" className="quiet compact" disabled={notes.loading} onClick={() => { void controller.first("notifications"); }}>First notifications</button>}
   </div>;
 }
 
@@ -57,6 +57,6 @@ export function RecordedAlerts({ value, busy = false, more }: { value: Page<Aler
         </tbody>
       </table>
     </div>
-    {value?.next && <button disabled={busy} onClick={more}>Next alerts</button>}
+    {value?.next && <button type="button" className="quiet compact" disabled={busy} onClick={more}>Next alerts</button>}
   </section>;
 }

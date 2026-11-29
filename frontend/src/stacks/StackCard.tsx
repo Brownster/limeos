@@ -44,6 +44,7 @@ function MemberLine({ member, service }: { member: MemberRow; service: ServiceRo
       {!service.declared && <Badge tone="warning">not in registration</Badge>}
       {member.oneOff && <Badge>one-off</Badge>}
       {member.health && <Badge tone={healthTone(member.health)}>{member.health}</Badge>}
+      {member.tone === "warning" && !member.health && <Badge tone="warning">needs attention</Badge>}
       <span className="member-state">{member.state}</span>
     </>
   );
@@ -240,13 +241,15 @@ export function ObservedStackCard({ stack }: { stack: ObservedStack }) {
         <ul className="stack-members" aria-label={`Containers in ${stack.name}`}>
           {stack.containers.map((c) => {
             const unhealthy = c.health === "unhealthy" || c.status === "restarting" || c.status === "dead";
-            const tone: Tone = unhealthy ? "danger" : c.status === "running" ? "success" : "neutral";
+            const besideRunning = c.status === "exited" && stack.containers.some((o) => o.status === "running");
+            const tone: Tone = unhealthy ? "danger" : c.status === "running" ? "success" : besideRunning ? "warning" : "neutral";
             return (
               <li key={c.id}>
                 <Link to={containerPath(c.name)} className="member-row" title={`Open ${c.name} on the Containers page`}>
                   <span className={`member-dot tone-bg-${tone}`} aria-hidden="true" />
                   <span className="member-name">{c.name}</span>
                   {c.health && <Badge tone={c.health === "unhealthy" ? "danger" : c.health === "healthy" ? "success" : "info"}>{c.health}</Badge>}
+                  {besideRunning && <Badge tone="warning">needs attention</Badge>}
                   <span className="member-state">{c.status}</span>
                 </Link>
               </li>
