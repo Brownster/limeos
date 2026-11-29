@@ -39,7 +39,7 @@ export function useContainerJobs({ enabled, admin, revision, expired, settled }:
 
   useEffect(() => {
     if (!enabled) return;
-    let active = true, inFlight = false;
+    let active = true, inFlight = false, waiting = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function read() {
       if (inFlight) return;
@@ -57,7 +57,9 @@ export function useContainerJobs({ enabled, admin, revision, expired, settled }:
           api.needsAttention()
             .then((all) => active && setListed(all))
             .catch(() => active && setListed([]));
-        if (next.some(jobInFlight)) timer = setTimeout(() => void read(), 2000);
+        // Follow a job in flight every 2 s, but not in a hidden tab (one read on return).
+        waiting = next.some(jobInFlight);
+        if (waiting && !document.hidden) timer = setTimeout(() => void read(), 2000);
       } catch (e) {
         if (!active) return;
         if (e instanceof ApiError && e.detail.code === "unauthenticated") expired();
@@ -68,9 +70,15 @@ export function useContainerJobs({ enabled, admin, revision, expired, settled }:
       }
     }
     void read();
+    const visibility = () => {
+      clearTimeout(timer);
+      if (!document.hidden && waiting) void read();
+    };
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       active = false;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
     };
   }, [enabled, admin, revision, nonce, expired]);
 

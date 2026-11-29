@@ -45,6 +45,8 @@ export function LogsDialog({ target, onClosed }: { target: LogsTarget | null; on
   /** The newest read; a new target or line count aborts and replaces it. */
   const latest = useRef<{ target: LogsTarget; lines: number; controller: AbortController } | null>(null);
   const stick = useRef(true);
+  /** Set when the tab becomes visible again, so auto-refresh reads at once. */
+  const resumed = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -107,13 +109,21 @@ export function LogsDialog({ target, onClosed }: { target: LogsTarget | null; on
   }, [logs]);
 
   useEffect(() => {
-    const visibility = () => setHidden(document.hidden);
+    const visibility = () => {
+      if (!document.hidden) resumed.current = true;
+      setHidden(document.hidden);
+    };
     document.addEventListener("visibilitychange", visibility);
     return () => document.removeEventListener("visibilitychange", visibility);
   }, []);
 
   useEffect(() => {
     if (!open || !auto || hidden) return;
+    // Paused while the tab is hidden; on return, one read now, then the interval.
+    if (resumed.current) {
+      resumed.current = false;
+      void read(tail);
+    }
     const timer = window.setInterval(() => void read(tail), LOG_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [open, auto, hidden, tail, read]);

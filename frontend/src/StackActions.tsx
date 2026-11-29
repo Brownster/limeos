@@ -378,7 +378,9 @@ export function useStackJobs({
   useEffect(() => {
     if (!enabled) return;
     let active = true,
-      inFlight = false;
+      inFlight = false,
+      // A job still in flight when the tab was hidden: read once on return.
+      waiting = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const receipt = (id: string) =>
       api
@@ -411,8 +413,9 @@ export function useStackJobs({
           requested.current.add(job.id);
           void receipt(job.id);
         }
-        if (next.some((job) => activeJobStates.includes(job.state)))
-          timer = setTimeout(() => void refresh(), 2000);
+        // Follow a job in flight every 2 s, but not in a hidden tab.
+        waiting = next.some((job) => activeJobStates.includes(job.state));
+        if (waiting && !document.hidden) timer = setTimeout(() => void refresh(), 2000);
       } catch (e) {
         if (active) {
           if (e instanceof ApiError && e.detail.code === "unauthenticated")
@@ -424,9 +427,15 @@ export function useStackJobs({
       }
     }
     void refresh();
+    const visibility = () => {
+      clearTimeout(timer);
+      if (!document.hidden && waiting) void refresh();
+    };
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       active = false;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
     };
   }, [revision, expired, admin, enabled]);
   const cancel = useCallback(async (id: string) => {

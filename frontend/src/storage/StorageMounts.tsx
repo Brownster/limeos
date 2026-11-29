@@ -30,7 +30,10 @@ function SessionStorageMounts({ csrf, expired }: { csrf: string; expired: () => 
     // Follow a mount job while one is in flight; otherwise there is nothing to poll for.
     const inFlight = () => controller.getSnapshot().jobs.some((job) => job.state === "queued" || job.state === "running" || job.state === "verifying");
     const timer = window.setInterval(() => { if (!document.hidden && inFlight()) void controller.refreshJobs(); }, 3000);
-    return () => { window.clearInterval(timer); controller.dispose(); };
+    // Back from a hidden tab with a job still in flight: one read now.
+    const visibility = () => { if (!document.hidden && inFlight()) void controller.refreshJobs(); };
+    document.addEventListener("visibilitychange", visibility);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", visibility); controller.dispose(); };
   }, [controller]);
   useEffect(() => {
     if (state.reviewOpen && !dialog.current?.open) dialog.current?.showModal();
