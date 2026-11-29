@@ -22,12 +22,14 @@
   --border-hover: #3a4552;
   --divider: #1b222c;
 
-  /* Text. --dim is the quietest text colour that still meets 4.5:1 on
-     every surface; --dim-decor is for non-text marks (axes, separators). */
+  /* Text. Every text token meets 4.5:1 and --dim-decor (non-text marks:
+     dots, axes) 3:1 on every surface; tone and body text meet 4.5:1 on the
+     soft fills, which are used on --bg, --sidebar and --surface only.
+     tests/tokens-contrast.test.mjs checks each pairing from this file. */
   --text: #e6edf3;
   --text-muted: #8b97a6;
-  --dim: #808b9a;
-  --dim-decor: #5a6573;
+  --dim: #87929f;
+  --dim-decor: #6b7685;
 
   /* Brand */
   --accent: #c7f24a;
@@ -41,15 +43,15 @@
   --success-soft: rgb(63 185 80 / 10%);
   --warning: #e3a008;
   --warning-soft: rgb(227 160 8 / 10%);
-  --danger: #f85149;
-  --danger-soft: rgb(248 81 73 / 10%);
+  --danger: #fa5b53;
+  --danger-soft: rgb(250 91 83 / 10%);
   --info: #58a6ff;
   --info-soft: rgb(88 166 255 / 10%);
   --success-line: rgb(63 185 80 / 40%);
   --warning-line: rgb(227 160 8 / 35%);
   --warning-hover: rgb(227 160 8 / 16%);
-  --danger-line: rgb(248 81 73 / 35%);
-  --danger-hover: rgb(248 81 73 / 16%);
+  --danger-line: rgb(250 91 83 / 35%);
+  --danger-hover: rgb(250 91 83 / 16%);
   --row-hover: rgb(255 255 255 / 1.5%);
   --shadow: 0 24px 64px rgb(0 0 0 / 50%);
   --neutral: var(--text-muted);
