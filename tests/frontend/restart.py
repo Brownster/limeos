@@ -38,9 +38,13 @@ def main():
         "image": "fixture:local",
         "health": None,
         "identity": identifier,
+        "parent": None,
+        "filesystem": None,
+        "mountpoint": None,
+        "size_bytes": None,
         "cpu_percent": None,
         "memory_percent": None,
-    }
+    }  # the full Resource shape: the overview is decoded strictly
     proposal = {
         "plan": {
             "id": "c" * 64,

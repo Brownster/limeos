@@ -7,14 +7,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Overview } from "../../../contracts/generated/types";
 import { api, ApiError } from "../api";
+import { decodeOverview, OverviewDecodeError } from "./overview-decoder";
 import { liveState, pollNeeded, type LiveState } from "./live-status";
 
 export interface OverviewData {
   value: Overview | null;
   /** The last failed read (an ApiError or other), cleared by the next success. */
   error: unknown;
-  /** A snapshot that could not be parsed. */
-  invalid: boolean;
+  /** Why the last snapshot could not be read (its field), or null. */
+  invalid: string | null;
+  /** The host refused this account host observations (403): no more reads this session. */
+  denied: boolean;
   live: LiveState;
   /** When the shown observation was last confirmed (epoch seconds). */
   updatedAt: number | null;
@@ -40,7 +43,8 @@ const seconds = () => Date.now() / 1000;
 export function OverviewProvider({ expired, children }: { expired: () => void; children: ReactNode }) {
   const [value, setValue] = useState<Overview | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [invalid, setInvalid] = useState(false);
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const [denied, setDenied] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [now, setNow] = useState(seconds);
@@ -55,22 +59,32 @@ export function OverviewProvider({ expired, children }: { expired: () => void; c
     let snapshotAt: number | null = null;
     let connectedAt = 0;
     let readAt = 0;
+    // A 403: the grant is gone. Stop reading until the session changes (the
+    // provider is keyed by the session, so a new sign-in starts afresh).
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      stream?.close();
+      stream = null;
+      setDenied(true);
+    };
     const mark = (patch: Partial<typeof marks>) => setMarks((m) => ({ ...m, ...patch }));
     const connect = () => {
+      if (stopped) return;
       stream?.close();
       connectedAt = seconds();
       stream = new EventSource("/api/v1/observations/stream");
       stream.addEventListener("snapshot", (event) => {
         if (!active) return;
         try {
-          const next = JSON.parse((event as MessageEvent<string>).data) as Overview;
+          const next = decodeOverview(JSON.parse((event as MessageEvent<string>).data));
           snapshotAt = seconds();
           setValue(next);
           setError(null);
-          setInvalid(false);
+          setInvalid(null);
           mark({ snapshotAt, succeededAt: snapshotAt });
-        } catch {
-          setInvalid(true);
+        } catch (e) {
+          setInvalid(e instanceof OverviewDecodeError ? e.message : "the snapshot is not JSON");
         }
       });
       stream.onerror = () => {
@@ -81,15 +95,17 @@ export function OverviewProvider({ expired, children }: { expired: () => void; c
       };
     };
     const read = (manual: boolean) => {
+      if (stopped) return;
       readAt = seconds();
       if (manual) setRefreshing(true);
       void api
         .overview()
+        .then(decodeOverview)
         .then((next) => {
           if (!active) return;
           setValue(next);
           setError(null);
-          setInvalid(false);
+          setInvalid(null);
           mark({ succeededAt: seconds() });
           // The host answers again: retry a stream the browser had given up
           // on, at most once per poll interval.
@@ -99,6 +115,11 @@ export function OverviewProvider({ expired, children }: { expired: () => void; c
           if (!active) return;
           if (e instanceof ApiError && e.detail.code === "unauthenticated") {
             expiry.current();
+            return;
+          }
+          if (e instanceof ApiError && e.detail.code === "forbidden") {
+            setValue(null);
+            stop();
             return;
           }
           setError(e);
@@ -112,7 +133,7 @@ export function OverviewProvider({ expired, children }: { expired: () => void; c
     read(false);
     if (!document.hidden) connect();
     const visibility = () => {
-      if (document.hidden) {
+      if (document.hidden || stopped) {
         stream?.close();
         stream = null;
       } else {
@@ -124,7 +145,7 @@ export function OverviewProvider({ expired, children }: { expired: () => void; c
     // Freshness and session checks when a proxy cannot carry SSE; skipped
     // while the stream is delivering, which already proves both.
     const poll = window.setInterval(() => {
-      if (!document.hidden && pollNeeded(snapshotAt, seconds())) read(false);
+      if (!stopped && !document.hidden && pollNeeded(snapshotAt, seconds())) read(false);
     }, 30_000);
     const clock = window.setInterval(() => setNow(seconds()), 5_000);
     return () => {
@@ -144,10 +165,10 @@ export function OverviewProvider({ expired, children }: { expired: () => void; c
   const data = useMemo<OverviewData>(() => {
     const live = liveState({ ...marks, now });
     return {
-      value, error, invalid, live, refreshing, refresh, refreshKey, now,
+      value, error, invalid, denied, live, refreshing, refresh, refreshKey, now,
       updatedAt: marks.succeededAt,
     };
-  }, [value, error, invalid, marks, now, refreshing, refresh, refreshKey]);
+  }, [value, error, invalid, denied, marks, now, refreshing, refresh, refreshKey]);
 
   return <Context.Provider value={data}>{children}</Context.Provider>;
 }

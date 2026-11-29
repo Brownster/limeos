@@ -6,6 +6,7 @@ import { healthSummary, metricTone, metricBarValue, workloadCounts, thresholds }
 import { describeError } from "../src/ui/error-copy.ts";
 import { containerHref, stackAnchor, stackHref } from "../src/app/links.ts";
 import { parseView } from "../src/containers/container-model.ts";
+import { decodeOverview, OverviewDecodeError } from "../src/app/overview-decoder.ts";
 import { formatBytes, formatDuration, formatPercent, formatCelsius, formatAge, formatLoad } from "../src/ui/format.ts";
 import { seriesPaths, summarize, domainFor, nearestIndex, timeSpan, xFor, yFor, axisTimes, historyStale } from "../src/overview/chart-model.ts";
 
@@ -232,4 +233,25 @@ test("cross-page links: one spelling, read by the Containers page", () => {
   assert.equal(parseView("q=radarr&search=sonarr").query, "radarr");
   assert.equal(stackAnchor("my stack.v2"), "stack-my-stack-v2");
   assert.equal(stackHref("media"), "/stacks#stack-media");
+});
+
+test("overview decoder: the contract's fields with their types; a wrong shape names the field", () => {
+  const good = overview({ resources: [resource({ name: "jellyfin" })] });
+  assert.deepEqual(decodeOverview(good), good);
+  // A newer core may add fields: ignored, not an error.
+  assert.deepEqual(decodeOverview({ ...good, extra: 1, host: { ...good.host, swap_percent: 3 } }), good);
+  const fails = (value, field) => assert.throws(() => decodeOverview(value), (e) => e instanceof OverviewDecodeError && e.field === field, field);
+  fails(null, "overview");
+  fails({ ...good, sources: undefined }, "overview.sources");
+  const { revision, ...noRevision } = good;
+  fails(noRevision, "overview.revision");
+  fails({ ...good, revision: 1.5 }, "overview.revision");
+  fails({ ...good, host: { ...good.host, cpu_percent: "12" } }, "overview.host.cpu_percent");
+  fails({ ...good, sources: [{ ...good.sources[0], state: "great" }] }, "overview.sources[0].state");
+  fails({ ...good, sources: [{ ...good.sources[0], warnings: [3] }] }, "overview.sources[0].warnings[0]");
+  const { parent, ...older } = good.resources[0];
+  fails({ ...good, resources: [older] }, "overview.resources[0].parent");
+  fails({ ...good, resources: [{ ...good.resources[0], kind: "vm" }] }, "overview.resources[0].kind");
+  fails({ ...good, resources: [{ ...good.resources[0], cpu_percent: Infinity }] }, "overview.resources[0].cpu_percent");
+  assert.equal(decodeOverview({ ...good, host: null }).host, null);
 });

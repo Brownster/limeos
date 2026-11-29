@@ -136,7 +136,8 @@ export const api = {
     request<ContainerLogs>(
       `/containers/${encodeURIComponent(resource.slice(10))}/logs?tail=${tail}`,
     ),
-  overview: () => request<Overview>("/overview"),
+  /** Unknown until decoded: the overview provider passes it through app/overview-decoder.ts. */
+  overview: () => request<unknown>("/overview"),
   resources: (kind?: ResourceKind, offset = 0, revision?: number) =>
     request<ResourcePage>(
       `/resources?limit=20&offset=${offset}${kind ? `&kind=${kind}` : ""}${revision === undefined ? "" : `&revision=${revision}`}`,

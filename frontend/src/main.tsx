@@ -13,6 +13,7 @@ import { OverviewProvider } from "./app/overview-data";
 import { navigate, usePathname } from "./app/router";
 import { documentTitle, parseRoute, routeById } from "./app/routes";
 import { Pages } from "./pages/Pages";
+import { PageErrorBoundary } from "./app/ErrorBoundary";
 
 function App() {
   const [session, setSession] = useState<SessionView | null>(null);
@@ -103,7 +104,9 @@ function App() {
     <OverviewProvider key={session.csrf_token} expired={expired}>
       <Shell session={session} section={section} canManage={canManage} pending={pending} logout={() => void logout()}>
         {error && <p className="error app-error" role="alert">{error}</p>}
-        <Pages route={route.id} session={session} expired={expired} reauthenticate={reauthenticate} />
+        <PageErrorBoundary key={route.id}>
+          <Pages route={route.id} session={session} expired={expired} reauthenticate={reauthenticate} />
+        </PageErrorBoundary>
       </Shell>
     </OverviewProvider>
   );
