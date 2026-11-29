@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   actionStates, attentionReason, buildRows, counts, DEFAULT_VIEW, dockerSource, groupRows, imageLabel, jobBadge, latestJobs,
   lineCount, logNote, matchesFilter, matchesSearch, parseImage, parseView, primaryAction, serializeView, settledJobs,
-  sortRows, stacksWithRunning, stoppedNote, engineTruncation, requestInterrupted, visibleRows, MAX_ROWS, SEARCH_MAX, STOPPED_NOTE,
+  sortRows, stacksWithRunning, stoppedNote, engineTruncation, requestInterrupted, stableOrder, visibleRows, MAX_ROWS, SEARCH_MAX, STOPPED_NOTE,
 } from "../src/containers/container-model.ts";
 import { decodeContainerStorage, decodeLogs, DecodeError } from "../src/containers/container-client.ts";
 
@@ -266,4 +266,12 @@ test("approve and queue failures: an interruption keeps the request, a definite 
   assert.equal(requestInterrupted(envelope("overloaded")), true);
   for (const code of ["expired", "conflict", "forbidden", "invalid_input", "not_found", "unauthenticated"]) assert.equal(requestInterrupted(envelope(code)), false, code);
   assert.equal(requestInterrupted(envelope("unavailable", "http-409")), false);
+});
+
+test("a held order: rows keep their previous places, new ones follow, gone ones drop", () => {
+  const rows = buildRows([container(1, "a", "running", null), container(2, "b", "running", null), container(3, "c", "running", null)], [], true);
+  const ids = (list) => list.map((r) => r.name);
+  const previous = [rows[2].resource.id, rows[0].resource.id, "container:gone"];
+  assert.deepEqual(ids(stableOrder(rows, previous)), ["c", "a", "b"]);
+  assert.deepEqual(ids(stableOrder(rows, [])), ["a", "b", "c"]);
 });

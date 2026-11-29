@@ -353,6 +353,19 @@ export function visibleRows(rows: Row[], view: Pick<ViewState, "filter" | "query
   return sortRows(rows.filter((r) => matchesFilter(r, view.filter) && matchesSearch(r, view.query)), view.sort);
 }
 
+/**
+ * `rows` in the order of `previous` (resource ids), new ones after in their
+ * own order, removed ones dropped: the list holds still while someone is
+ * pointing at or working in it, so a click lands on the row it was aimed at.
+ */
+export function stableOrder(rows: Row[], previous: readonly string[]): Row[] {
+  const at = new Map(previous.map((id, i) => [id, i]));
+  return rows
+    .map((row, i) => ({ row, rank: at.has(row.resource.id) ? at.get(row.resource.id)! : previous.length + i }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.row);
+}
+
 export interface Group {
   /** The stack's project name; null for containers outside any stack. */
   stack: string | null;

@@ -17,7 +17,7 @@ import { containerHref } from "../app/links";
 import { PageHeader, StateMessage } from "../ui/primitives";
 import { formatAge, formatClock } from "../ui/format";
 import {
-  buildRows, counts as countRows, dockerSource, engineTruncation, FILTERS, groupRows, MAX_ROWS, parseView, SEARCH_MAX, serializeView, SORTS,
+  buildRows, counts as countRows, dockerSource, engineTruncation, FILTERS, stableOrder, groupRows, MAX_ROWS, parseView, SEARCH_MAX, serializeView, SORTS,
   visibleRows, type DockerSource, type Group, type Row, type Sort, type ViewState,
 } from "../containers/container-model";
 import { ContainerCards, ContainerTable, TABLE_QUERY, useMediaQuery, type RowHandlers } from "../containers/ContainerList";
@@ -101,7 +101,21 @@ export function ContainersPage({ session, expired }: PageProps) {
   const truncation = useMemo(() => engineTruncation(docker.warnings), [docker]);
   const rows = useMemo(() => (value ? buildRows(value.resources, jobs.jobs, current, current && !truncation.truncated) : []), [value, jobs.jobs, current, truncation]);
   const counts = useMemo(() => countRows(rows), [rows]);
-  const shown = useMemo(() => visibleRows(rows, view), [rows, view]);
+  // Re-sorting by CPU or memory on every snapshot would move rows under the
+  // pointer: hold the order while the pointer is over the list, focus is in it
+  // or a dialog or the drawer is open; a change of filter, search or sort (an
+  // explicit action) and the end of the interaction sort again.
+  const [interacting, setInteracting] = useState(false);
+  const order = useRef<{ key: string; ids: string[] }>({ key: "", ids: [] });
+  const orderKey = `${view.filter}|${view.query}|${view.sort}|${view.group}`;
+  const hold = (interacting || lifecycle !== null || logs !== null || view.detail !== null) && order.current.key === orderKey;
+  const shown = useMemo(() => {
+    const sorted = visibleRows(rows, view);
+    return hold ? stableOrder(sorted, order.current.ids) : sorted;
+  }, [rows, view, hold]);
+  useEffect(() => {
+    order.current = { key: orderKey, ids: shown.map((r) => r.resource.id) };
+  }, [shown, orderKey]);
   const drawn = shown.slice(0, MAX_ROWS);
   const groups: Group[] = useMemo(
     () => (view.group ? groupRows(drawn, rows) : [{ stack: null, label: "", rows: drawn, running: counts.running, total: counts.all }]),
@@ -227,10 +241,14 @@ export function ContainersPage({ session, expired }: PageProps) {
               <p>Nothing matches {view.query.trim() ? <>“{view.query.trim()}”</> : "this filter"}{view.query.trim() && view.filter !== "all" ? ` among ${FILTERS.find((f) => f.id === view.filter)!.label.toLowerCase()} containers` : ""}.</p>
               <button type="button" className="quiet" onClick={() => update({ filter: "all", query: "" })}>Clear filters</button>
             </StateMessage>
-          ) : wide ? (
-            <ContainerTable groups={groups} grouped={view.group} handlers={handlers} caption={caption} />
           ) : (
-            <ContainerCards groups={groups} grouped={view.group} handlers={handlers} />
+            <div className="container-list-area" data-order={hold ? "held" : "live"}
+              onPointerEnter={() => setInteracting(true)} onPointerLeave={() => setInteracting(false)}
+              onFocus={() => setInteracting(true)}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setInteracting(false); }}>
+              {wide ? <ContainerTable groups={groups} grouped={view.group} handlers={handlers} caption={caption} />
+                : <ContainerCards groups={groups} grouped={view.group} handlers={handlers} />}
+            </div>
           )}
         </section>
       )}
