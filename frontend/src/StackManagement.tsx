@@ -8,7 +8,7 @@ import {
   containerIndex, dockerFresh, inventoryUnknown, jobForStack, observedStacks, omittedRows, readerDown,
   RECENT_JOB_SECONDS, serviceRows, sourceWord, stackSummary, unhealthyCount,
 } from "./stacks/stack-model";
-import { Link } from "./app/router";
+import { Link, subscribe } from "./app/router";
 import { containerHref } from "./app/links";
 import { engineTruncation } from "./containers/container-model";
 import { formatClock } from "./ui/format";
@@ -42,6 +42,14 @@ export function StackManagement({ value, loading = false, stale = false, error =
   // A link to one stack (/stacks#stack-<project>, see app/links.ts): once its
   // card is drawn, bring it into view and focus it, once per arrival.
   const arrived = useRef("");
+  const [, setJump] = useState(0);
+  useEffect(() => {
+    // A new #part, or a link to the same one again, while the page is open.
+    const jump = () => { arrived.current = ""; setJump((n) => n + 1); };
+    window.addEventListener("hashchange", jump);
+    const unsubscribe = subscribe(jump);
+    return () => { window.removeEventListener("hashchange", jump); unsubscribe(); };
+  }, []);
   useEffect(() => {
     const hash = window.location.hash.slice(1);
     if (!hash.startsWith("stack-") || arrived.current === hash) return;

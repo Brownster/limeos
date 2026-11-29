@@ -31,14 +31,22 @@ import "../containers/containers.css";
 import { OverviewPending, OverviewRefresh } from "./ObservationState";
 import { canManage, isAdmin, type PageProps } from "./Pages";
 
+/** How long the URL waits after the last view change (typing). */
+const URL_DELAY_MS = 300;
+
 /** The view in the URL query: replaced (not pushed) so Back leaves the page. */
 function useView(): [ViewState, (patch: Partial<ViewState>) => void] {
   const [view, setView] = useState<ViewState>(() => parseView(window.location.search));
   const update = useCallback((patch: Partial<ViewState>) => setView((v) => ({ ...v, ...patch })), []);
   useEffect(() => {
-    if (window.location.pathname !== "/containers") return;
-    const search = serializeView(view);
-    if (search !== window.location.search) window.history.replaceState(window.history.state, "", `/containers${search}${window.location.hash}`);
+    // Debounced: typing in search would otherwise replace the URL on every
+    // key (Safari throttles replaceState); the view itself updates at once.
+    const timer = window.setTimeout(() => {
+      if (window.location.pathname !== "/containers") return;
+      const search = serializeView(view);
+      if (search !== window.location.search) window.history.replaceState(window.history.state, "", `/containers${search}${window.location.hash}`);
+    }, URL_DELAY_MS);
+    return () => window.clearTimeout(timer);
   }, [view]);
   useEffect(() =>
     // Back/Forward and in-app links to /containers?… while the page is open.

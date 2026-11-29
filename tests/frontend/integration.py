@@ -129,6 +129,30 @@ def links(browser, checks, problems):
     page.locator("a.container-name").first.wait_for()
     assert page.locator("a.container-name").count() == 1
     checks.append("standalone containers on Stacks open their drawer; ?search= still filters")
+
+    # Aliases and trailing slashes keep the query and the #part.
+    page.goto(f"{BASE}/containers/?filter=stopped")
+    page.wait_for_url(f"{BASE}/containers?filter=stopped")
+    expect(page.get_by_role("group", name="Show").get_by_role("button", name="Stopped")).to_have_attribute("aria-pressed", "true")
+    page.goto(f"{BASE}/stacks/#stack-media")
+    page.wait_for_url(f"{BASE}/stacks#stack-media")
+    expect(page.locator('article[aria-label="Stack media"]')).to_be_focused()
+    # A new #part while the page is open (hashchange), and back again.
+    # At once (hashchange), not on the page's 5 s clock tick.
+    page.goto(f"{BASE}/stacks#stack-downloads")
+    expect(page.locator('article[aria-label="Stack downloads"]')).to_be_focused(timeout=1500)
+    page.goto(f"{BASE}/stacks#stack-media")
+    expect(page.locator('article[aria-label="Stack media"]')).to_be_focused(timeout=1500)
+    checks.append("redirects keep the query and #part; a #stack link while on Stacks focuses that card")
+
+    # Typing in search updates the list at once and the URL after a pause.
+    page.goto(f"{BASE}/containers")
+    page.locator("a.container-name").first.wait_for()
+    page.get_by_role("searchbox").press_sequentially("son", delay=40)
+    assert page.locator("a.container-name").count() == 1
+    assert "q=" not in page.url, page.url
+    page.wait_for_url(f"{BASE}/containers?q=son")
+    checks.append("search: the list follows each key, the URL is written once typing pauses")
     page.close()
 
 

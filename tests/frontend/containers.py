@@ -51,6 +51,7 @@ def names(page):
 
 
 def query(page):
+    page.wait_for_timeout(400)  # the URL follows the view after a short delay (typing)
     search = urlsplit(page.url).query
     return f"?{search}" if search else ""
 

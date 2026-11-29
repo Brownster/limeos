@@ -28,7 +28,8 @@ function App() {
     setError("Health scheduling enabled. Sign in again to use the updated permission.");
   }, []);
   useEffect(() => {
-    if (route.redirect) navigate(route.path, { replace: true });
+    // Keep the query and #part: /containers/?filter=attention, /stacks/#stack-media.
+    if (route.redirect) navigate(`${route.path}${window.location.search}${window.location.hash}`, { replace: true });
   }, [route.redirect, route.path]);
   useEffect(() => {
     document.title = session ? documentTitle(route.id) : "LimeOS · Sign in";

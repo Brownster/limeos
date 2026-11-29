@@ -25,7 +25,12 @@ export function usePathname(): string {
 const here = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
 export function navigate(to: string, { replace = false } = {}) {
-  if (to === here()) return;
+  // Following a link to where you already are still tells the page (a second
+  // jump to the same #stack-… brings that card back into view).
+  if (to === here()) {
+    notify();
+    return;
+  }
   if (replace) window.history.replaceState(null, "", to);
   else window.history.pushState(null, "", to);
   notify();
