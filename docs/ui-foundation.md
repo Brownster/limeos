@@ -173,24 +173,57 @@ node tests import directly (see `src/overview/overview-model.ts`). A model may
 import another pure model with an explicit `.ts` specifier (tsconfig allows
 it, node strip-types needs it). Rules already there:
 
-- a stale or unavailable source, an old observation or missing host metrics
-  never yield "healthy"; unknown values stay "Unknown";
-- **"needs attention" is defined once**, in `containers/container-model.ts`
-  `attentionReason`: unhealthy, restarting, dead, missing, exited while
-  another member of its stack runs, or the principal's own operation stuck.
-  A deliberate stop (standalone, a wholly stopped stack, one you stopped) is
-  not. The Overview's counts, list and banner and the stack cards' warning
-  members all use it; do not write another rule.
+- **"Healthy" is earned.** A stale, unavailable or missing source (host,
+  storage, pools and docker are always expected), any source warning (shown
+  as written), an old observation, missing host metrics or a truncated
+  Engine list (the reader keeps 64 containers; `engineTruncation`) make the
+  summary partial and say why. Thresholds and container issues are judged
+  only on current readings.
+- **Stale is last known.** A value whose source is stale or unavailable is
+  shown with its age and a neutral tone, never a status colour: metric
+  cards, Storage's root filesystem, Containers' header and pills, Overview
+  workloads. Use `sourceReading` (overview-model) or `dockerSource`.
+- **No claim from absence.** With a truncated or stale container list, no
+  rule may rest on a container not being listed (no stopped-beside-running
+  note, no "stack only partly running").
+- **"Needs attention" is defined once**, in `containers/container-model.ts`
+  `attentionReason`, from the container's own reported state so every page
+  and role agrees: failing healthcheck, restarting or dead, reported
+  missing. A stop is not attention. "Stopped while the rest of its stack
+  runs" is a quieter note (`stoppedNote`, `STOPPED_EXPLANATION`) on the row,
+  drawer and stack card that raises no banner, because the host reports
+  neither who stopped a container nor its exit code. A principal's stuck
+  operation shows on its row and in Recent container operations. Counts:
+  running; stopped = exited or created; attention (may overlap running);
+  other (paused…). Do not write another rule.
+- unknown values stay "Unknown".
 
 Data the overview does not carry (stacks inventory, jobs, alerts, mounts,
 storage inventory, a container's mounts) is read by its feature only while
 its page (or drawer) is mounted, once per visit and again on the page's
-refresh. Polling is allowed only while an operation is in flight: container
-and stack jobs every 2 s, mount jobs every 3 s, log auto-refresh only when
-the viewer turns it on. When a container job settles, the Containers page
-re-reads the overview once (`refresh()`), no timer. Alerts sub-pages mount
-on demand, as the old toggle buttons did. `integration.py` walks every page
-and caps the reads (one stream, one overview GET, each page's reads once).
+refresh. Polling is allowed only while an operation is in flight and the
+tab is visible: container and stack jobs every 2 s, mount jobs every 3 s,
+log auto-refresh only when the viewer turns it on; returning to the tab
+reads once. When a container job settles, the Containers page re-reads the
+overview once (`refresh()`), no timer. The drawer's storage-mounts read
+(it inspects every container) is reused for a minute and aborted when the
+drawer closes or changes; logs reads are keyed by container and line
+count. Alerts sub-pages mount on demand, as the old toggle buttons did.
+`integration.py` walks every page and caps the reads (one stream, one
+overview GET, each page's reads once).
+
+**Overview data is decoded strictly** (`app/overview-decoder.ts`, GET and
+every snapshot): a wrong shape is said with its field and the last good
+observation stays. A 403 stops the stream and the poll for the session
+(`denied`). Every page renders inside `PageErrorBoundary` (keyed by route),
+so a page that throws keeps the shell usable and shows a reference.
+
+**Approve flows** keep their state per target: a retained (interrupted)
+request belongs to one container and action and is resumed, never replanned;
+dialogs cannot be dismissed while a request is in flight; a definite 4xx
+refusal is never offered as a retry (`requestInterrupted`). A list sorted by
+a changing figure holds its order while the pointer or focus is in it or a
+dialog is open (`stableOrder`).
 
 ## Roles
 
@@ -212,14 +245,17 @@ server still enforces every grant; the UI only hides what would be refused.
   console errors.
 - **Mutations** stay plan → approve → queue in their controllers; pages only
   mount them.
-- **Strict decoders**: every feature client decodes its responses. The
-  overview and stream snapshot are still cast, not decoded (see follow-ups).
+- **Strict decoders**: every client decodes its responses, the overview and
+  stream snapshot included.
 - **Accessibility**: one `<h1>` per page; native `<dialog>` with
   `containFocus` for modals (the drawer uses the same); `aria-pressed` on
   toggles; `aria-current="page"` on the current link; captions on tables;
   `role=alert` only for errors that need attention now (`StateMessage
   kind=error`), `role=status` otherwise; 44 px targets; colour never the only
-  signal; `prefers-reduced-motion` respected globally.
+  signal; `prefers-reduced-motion` respected globally. Charts are
+  decorative drawings (aria-hidden); the accessible path is each chart's
+  summary table and "Show the numbers". Colour tokens are checked by
+  `tests/tokens-contrast.test.mjs` (4.5:1 text, 3:1 marks): keep it green.
 - **Small screens**: no horizontal page scroll at 390 px. Wide tables scroll
   inside `.table-wrap` (give them `tabIndex=0`, `role=region` and a label),
   or become cards (Containers below 1280 px, stack and disk cards always).
@@ -285,7 +321,14 @@ server still enforces every grant; the UI only hides what would be refused.
   tests and screenshots. Its stack inventory names the same containers as
   its overview, it answers whole-stack plan/approve/queue and job progress,
   and `/storage/inventory`; `stacks_mode`, `storage_inventory`,
-  `job_state` and `job_receipt` switch the states the tests need.
+  `job_state` and `job_receipt` switch the states the tests need. More
+  modes: `stale_docker`, `stale_host`, `docker_warnings` (e.g. the 64 cap),
+  `history_lag`, `overview_status` (401/403), `overview_patch` (malformed),
+  `stream_mode` ("serve" a real time-compressed SSE stream, or a refusal
+  status), `next_session` (sign in as another principal). It records every
+  mutating call with its CSRF header in `mutations`, and `intercept(method,
+  path, "hold" | "lose" | ("refuse", status, code))` holds, loses or refuses
+  the next matching request (`release()` answers held ones).
 
 ## Running
 
@@ -298,7 +341,10 @@ python3 tests/frontend/containers.py --output /tmp/containers --screens /tmp/con
 python3 tests/frontend/stack_cards.py --output /tmp/stack-cards --screens /tmp/stack-screens
 python3 tests/frontend/storage_page.py --output /tmp/storage --screens /tmp/storage-screens
 python3 tests/frontend/integration.py --output /tmp/integration --screens /tmp/integration-screens
+python3 tests/frontend/stream.py --output /tmp/stream
 ```
+
+`integration.py` and `stream.py` accept `--only PART` for local runs.
 
 All of them run in CI (Playwright 1.62) except the three health tests below.
 
@@ -311,8 +357,10 @@ test.
 - The privileged-VM browser guests (`tests/privileged_vm/p04_*_browser_guest.py`)
   now drive the shell (`PAGE_TITLE`, `follow` and `alerts_section` in
   `p04_automation_browser_guest.py`) but have not been run in a VM since.
-- `/overview` and the stream snapshot have no strict decoder yet. Add one in
-  `api.ts` that every overview read passes, as the feature clients do.
+- A same-page link to a `#stack-…` you are already on now notifies the
+  page (router `navigate`), but no such link exists in the UI yet, so that
+  repeat is untested in the browser.
+- The open design decisions below, and an Alerts redesign.
 - `MediaActivityPanel`, `NetworkGroups`, `ToolsStatus` and `ResolutionPanel`'s
   wider views exist but are not mounted on any page.
 - Alerts (history, schedules, policy) and the mount form keep their older
@@ -337,9 +385,18 @@ Not decided silently; each needs the owner's or a designer's call.
    sentence-case summaries (`Partly running`). The alternative is to
    translate Docker states (`Stopped`, `Created`) everywhere, losing the
    exact Docker word people search for.
-4. **"Stopped" vs "exited".** Filters and counts say "stopped" (= not
-   running: exited, created, paused, dead); pills say Docker's word. Keep, or
-   show "stopped" in pills with the Docker word in the drawer.
+4. **"Stopped" vs "exited".** Filters and counts say "stopped" (exited or
+   created; paused is "other", restarting/dead/missing are attention); pills
+   say Docker's word. Keep, or show "stopped" in pills with the Docker word
+   in the drawer.
+8. **Attention and a stuck operation.** A principal's own operation that
+   needs intervention shows on its row and in Recent container operations
+   but is not counted as "needs attention", so every page and role agrees
+   (the Overview has no jobs). Counting it would need the job state in the
+   overview, or accepting that pages disagree for its owner.
+9. **The stopped-beside-running note.** Shown quietly on rows and cards,
+   never a banner. If the backend reported exit codes or who stopped a
+   container (backend item 7), an unexpected exit could become attention.
 5. **Breakpoints.** The sidebar appears at 980 px but the Containers table
    only at 1280 px, so 980–1280 px shows cards beside the sidebar. A table
    with fewer columns in that band is the alternative.
