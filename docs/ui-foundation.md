@@ -174,8 +174,10 @@ import another pure model with an explicit `.ts` specifier (tsconfig allows
 it, node strip-types needs it). Rules already there:
 
 - **"Healthy" is earned.** A stale, unavailable or missing source (host,
-  storage, pools and docker are always expected), any source warning (shown
-  as written), an old observation, missing host metrics or a truncated
+  storage, pools and docker are always expected), a source warning that
+  marks a gap (shown as written; informational ones such as "<device> is
+  mounted at N paths" are shown on Storage instead, `informationalWarning`),
+  an old observation, missing host metrics or a truncated
   Engine list (the reader keeps 64 containers; `engineTruncation`) make the
   summary partial and say why. Thresholds and container issues are judged
   only on current readings.
@@ -196,6 +198,14 @@ it, node strip-types needs it). Rules already there:
   operation shows on its row and in Recent container operations. Counts:
   running; stopped = exited or created; attention (may overlap running);
   other (paused…). Do not write another rule.
+- **Recreated containers.** The observer keeps a container it no longer sees
+  as "missing"; when Compose recreates a service the old record sits beside
+  the new one of the same name. `withoutSuperseded` drops such records from
+  lists, counts and the health summary; a missing container with no
+  successor stays.
+- **fstab.** Only an /etc/fstab entry the storage reader identified (UUID or
+  device number) can be "missing"; PARTUUID/LABEL entries and pseudo
+  filesystems come without either and prove nothing.
 - unknown values stay "Unknown".
 
 Data the overview does not carry (stacks inventory, jobs, alerts, mounts,
@@ -245,8 +255,10 @@ server still enforces every grant; the UI only hides what would be refused.
   console errors.
 - **Mutations** stay plan → approve → queue in their controllers; pages only
   mount them.
-- **Strict decoders**: every client decodes its responses, the overview and
-  stream snapshot included.
+- **Strict decoders**: every client decodes its responses, the overview,
+  stream snapshot and history included. The stack inventory holds up to 64
+  Engine containers (16 is the cap of one whole-stack action, not of the
+  inventory). Container and stack job lists are still cast (follow-up).
 - **Accessibility**: one `<h1>` per page; native `<dialog>` with
   `containFocus` for modals (the drawer uses the same); `aria-pressed` on
   toggles; `aria-current="page"` on the current link; captions on tables;
@@ -329,6 +341,15 @@ server still enforces every grant; the UI only hides what would be refused.
   mutating call with its CSRF header in `mutations`, and `intercept(method,
   path, "hold" | "lose" | ("refuse", status, code))` holds, loses or refuses
   the next matching request (`release()` answers held ones).
+- The stream: `tests/frontend/sse_server.py` is a real local SSE server
+  framed like the core (several `event: snapshot` / `id:` / `data:` events
+  per connection, one every few seconds, no `retry:`, server close after
+  25 s), with a time-compressed variant. `stream.py` routes the page's
+  stream request to it.
+- Real data, locally only: `tests/frontend/recorded.py --recorded FILE
+  --screens DIR` renders every page against a recorded payload file (GETs
+  from it, mutations refused). Recordings of a real host are private: keep
+  them and their screenshots outside the repository.
 
 ## Running
 
@@ -357,6 +378,8 @@ test.
 - The privileged-VM browser guests (`tests/privileged_vm/p04_*_browser_guest.py`)
   now drive the shell (`PAGE_TITLE`, `follow` and `alerts_section` in
   `p04_automation_browser_guest.py`) but have not been run in a VM since.
+- Container and stack job lists have no strict decoder yet (the real host
+  had none to check them against).
 - A same-page link to a `#stack-…` you are already on now notifies the
   page (router `navigate`), but no such link exists in the UI yet, so that
   repeat is untested in the browser.
@@ -409,7 +432,15 @@ Not decided silently; each needs the owner's or a designer's call.
 
 ## Needs backend work
 
-Consolidated from the shell, Containers, and Stacks/Storage work.
+Consolidated from the shell, Containers, and Stacks/Storage work, and from
+rendering a real host.
+
+0. **Superseded and unresolved records.** The observer keeps a recreated
+   container's old record as "missing" indefinitely, and the storage
+   inventory reports PARTUUID/LABEL fstab entries with neither UUID nor
+   device. The UI works around both; the backend could drop superseded
+   container records and resolve PARTUUID/LABEL so a missing disk mounted
+   that way can be reported.
 
 
 1. **Alerts on the Overview.** The overview carries no alert state, so the
