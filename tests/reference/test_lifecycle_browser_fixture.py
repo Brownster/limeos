@@ -3,6 +3,7 @@
 import json
 import runpy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -31,6 +32,10 @@ class FixtureRoute:
 
 
 class FixturePage:
+    def add_init_script(self, script):
+        # browser_checks.forbid_page_eval: nothing to evaluate without a browser.
+        assert "eval" in script
+
     def route(self, pattern, handler):
         assert pattern == "https://limeos-test.invalid/**"
         self.handler = handler
@@ -57,10 +62,14 @@ class LifecycleBrowserFixtureTests(unittest.TestCase):
         page = FixturePage()
         sync_api = ModuleType("playwright.sync_api")
         sync_api.sync_playwright = lambda: FixturePlaywright(page)
+        sync_api.expect = lambda *_args, **_kwargs: None
+        sync_api.Page = object
+        output = tempfile.TemporaryDirectory()
+        self.addCleanup(output.cleanup)
         with patch.dict(
             sys.modules,
             {"playwright": ModuleType("playwright"), "playwright.sync_api": sync_api},
-        ):
+        ), patch.object(sys, "argv", [str(SOURCE), "--output", output.name]):
             namespace = runpy.run_path(str(SOURCE))
             with self.assertRaises(StopBeforeBrowserActions):
                 namespace["main"]()
