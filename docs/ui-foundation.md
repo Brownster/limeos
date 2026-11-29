@@ -1,8 +1,9 @@
 # UI foundation
 
-The web UI's shell, look and Overview follow the previous app (pi-health), as
-architecture decision A06 intended. This note is what you need to build the
-next screens (Containers, Stacks, Storage) on top of it.
+The web UI's shell, look and pages follow the previous app (pi-health), as
+architecture decision A06 intended: Overview, Containers, Stacks, Storage and
+Alerts in one app shell. This is the one current guide to how it is built and
+how to change it.
 
 ## Dependencies: none added
 
@@ -21,8 +22,9 @@ lucide-react and react-router were considered and left out:
   API, about 40 lines) and `src/app/routes.ts` (the table and path parsing,
   unit tested) cover them, plus aliases and unknown paths.
 - **Result.** `npm audit` stays clean, nothing new to pin, CSP unchanged. The
-  bundle grew from 265 KB JS / 8 KB CSS (79 / 2.4 KB gzip) to 307 KB / 32 KB
-  (91 / 6.8 KB gzip). The previous app shipped 718 KB.
+  bundle went from 265 KB JS / 8 KB CSS (79 / 2.4 KB gzip) before the shell
+  to 388 KB / 61 KB (115 / 11 KB gzip) with all five pages. The previous app
+  shipped 718 KB of JS.
 
 Add a dependency only for something we cannot reasonably write and test
 ourselves. Pin it to an exact version and say why in the commit.
@@ -39,15 +41,18 @@ ourselves. Pin it to an exact version and say why in the commit.
 | `src/ui/format.ts` | Percent, °C, bytes, durations, clock and age. Unknown is always the word "Unknown", never 0 |
 | `src/ui/error-copy.ts` | `describeError(error, subject)` returns friendly copy and keeps the server reference |
 | `src/app/routes.ts` | The route table, aliases, `parseRoute`, nav entries by role, document titles |
-| `src/app/router.tsx` | `usePathname`, `navigate`, `<Link>` |
+| `src/app/router.tsx` | `usePathname`, `navigate`, `<Link>`, `subscribe` (every navigation, query-only ones too) |
+| `src/app/links.ts` | `containerHref`, `stackHref`, `stackAnchor`: the only place cross-page links are spelled |
 | `src/app/Shell.tsx` + `shell.css` | Sidebar, top bar, drawer, account and sign-out |
 | `src/app/overview-data.tsx` | `OverviewProvider` / `useOverview()`: the one observation stream |
 | `src/app/live-status.ts` | Whether the observations are live, polling, reconnecting or offline |
 | `src/pages/*` | One file per page; `Pages.tsx` maps route to page |
 | `src/overview/*` | Overview model (thresholds, health, counts), parts, history charts |
+| `src/containers/*` | Containers page: `container-model.ts` (filters, the one "needs attention" rule, grouping, images, URL state), `ContainerList` (table from 1280 px, cards below), `ContainerDetail` (drawer), `LifecycleDialog`, `LogsDialog`, `OperationsList`, `use-container-jobs.ts`, `containers.css` |
 | `src/stacks/*` | Stacks page: `stack-model.ts` (status, member names, jobs on cards), `StackCard.tsx`, `stacks.css` |
 | `src/storage/*` | Storage page: `storage-model.ts` (disk tree, summary, inventory facts), `inventory-client.ts`, `StorageView.tsx`, `storage.css`; `StorageMounts` |
-| `src/style.css` | The existing feature components, on tokens |
+| `src/ObservationView.tsx` | `SourceList` and `HistoryTable` (the Overview's sources and history numbers) |
+| `src/style.css` | The older feature components (alerts, schedules, policy, resolution, mounts), on tokens |
 
 ## Tokens
 
@@ -121,10 +126,24 @@ links. A signed-out deep link shows the sign-in page and then that page.
 Link with `<Link to="/path">`, which keeps ctrl- and middle-click behaviour.
 Navigate in code with `navigate("/path")`.
 
-Linking to one container: `/containers?search=<container name>` (URL-encoded).
-The Stacks page links each member this way. The Containers page is expected
-to read the `search` query and filter to (or open) that container; until it
-does, the link opens the Containers page unfiltered.
+### Cross-page links
+
+Spell them only with `src/app/links.ts`:
+
+- **One container:** `containerHref(name)` = `/containers?container=<name>`,
+  which opens the Containers page with that container's detail drawer.
+  Stack-card members, standalone and unattributed containers on Stacks, the
+  Overview's "Needs attention" rows and its banner issues use it.
+  `?search=` (an earlier spelling) is read as the filter `q=`.
+- **One stack:** `stackHref(project)` = `/stacks#stack-<Compose project>`. The
+  Stacks page scrolls to and focuses that card once it is drawn; the shell
+  leaves focus alone when a navigation has a `#part`. The Containers group
+  headings and the drawer's stack field use it.
+- The Containers page keeps its view in the query (`filter`, `q`, `group`,
+  `sort`, `container`) with `replaceState`, and re-reads it on Back/Forward
+  and on any in-app link to `/containers?…` while it is open.
+- `tests/frontend/integration.py` clicks each of these links and checks
+  where it lands. Add a case when you add a link.
 
 ## Sharing the overview data
 
@@ -150,22 +169,39 @@ const { value, error, live, updatedAt, refresh, refreshKey, now } = useOverview(
   browser gave up on is retried at most once per 30 s.
 
 Derive page facts from `value` with pure functions in a `*-model.ts` that
-node tests import directly (see `src/overview/overview-model.ts`). Rules
-already there: a stale or unavailable source, an old observation or missing
-host metrics never yield "healthy"; a stopped container is a count, not an
-issue; unknown values stay "Unknown".
+node tests import directly (see `src/overview/overview-model.ts`). A model may
+import another pure model with an explicit `.ts` specifier (tsconfig allows
+it, node strip-types needs it). Rules already there:
 
-Data the overview does not carry (stacks inventory, jobs, alerts, mounts) is
-read by its feature controller only while its page is mounted. Keep it that
-way: Alerts sub-pages mount on demand, as the old toggle buttons did.
+- a stale or unavailable source, an old observation or missing host metrics
+  never yield "healthy"; unknown values stay "Unknown";
+- **"needs attention" is defined once**, in `containers/container-model.ts`
+  `attentionReason`: unhealthy, restarting, dead, missing, exited while
+  another member of its stack runs, or the principal's own operation stuck.
+  A deliberate stop (standalone, a wholly stopped stack, one you stopped) is
+  not. The Overview's counts, list and banner and the stack cards' warning
+  members all use it; do not write another rule.
+
+Data the overview does not carry (stacks inventory, jobs, alerts, mounts,
+storage inventory, a container's mounts) is read by its feature only while
+its page (or drawer) is mounted, once per visit and again on the page's
+refresh. Polling is allowed only while an operation is in flight: container
+and stack jobs every 2 s, mount jobs every 3 s, log auto-refresh only when
+the viewer turns it on. When a container job settles, the Containers page
+re-reads the overview once (`refresh()`), no timer. Alerts sub-pages mount
+on demand, as the old toggle buttons did. `integration.py` walks every page
+and caps the reads (one stream, one overview GET, each page's reads once).
 
 ## Roles
 
 `canManage` (operator, administrator) shows container and stack lifecycle
-controls, container jobs, schedules and policy. `isAdmin` shows
-StorageMounts (storage_manage) and resolution. Viewers get no editing
-controls and no reads for them. The server still enforces every grant; the
-UI only hides what would be refused.
+controls (row action, actions menu, drawer actions, whole-stack actions),
+container and stack jobs, schedules and policy. `isAdmin` shows
+StorageMounts (storage_manage), a container's storage mounts in the drawer,
+the needs-attention job listing and resolution. Viewers get no editing
+controls and no reads for them, and no error banners for what they may not
+see; `integration.py` checks a viewer and an operator on every page. The
+server still enforces every grant; the UI only hides what would be refused.
 
 ## Conventions
 
@@ -186,7 +222,17 @@ UI only hides what would be refused.
   signal; `prefers-reduced-motion` respected globally.
 - **Small screens**: no horizontal page scroll at 390 px. Wide tables scroll
   inside `.table-wrap` (give them `tabIndex=0`, `role=region` and a label),
-  or stack as cards like `.resource-table`.
+  or become cards (Containers below 1280 px, stack and disk cards always).
+  The shell's sidebar appears from 980 px.
+- **Buttons**: the plain `button` is the one primary action of a view
+  (Sign in, Approve and …, Save health settings). Refresh, paging, Check
+  again and other secondary actions are `quiet compact`. Lifecycle actions
+  use the tone of what they do (start success, stop danger, restart
+  warning).
+- **Status words**: Docker's own container states stay lowercase and as
+  reported (`running`, `exited`, `created`); LimeOS's own summaries are
+  sentence case (`Partly running`, `Mounted`, `Needs attention`). "Needs
+  attention" is the one phrase for the attention rule above.
 
 ## Test selectors
 
@@ -209,8 +255,8 @@ UI only hides what would be refused.
   same commit and say so in the message.
 - The node tests transpile some components and rewrite their relative
   imports by exact string (`tests/helpers/*.mjs`). Adding an import to
-  `StorageMounts.tsx`, `HealthHistory.tsx`, `ContainerActions.tsx` or
-  `ObservationView.tsx` needs the matching helper updated. Prefer importing
+  `StorageMounts.tsx`, `HealthHistory.tsx` or `ObservationView.tsx` needs
+  the matching helper updated. Prefer importing
   primitives from new page components. `tests/helpers/modules.mjs` instead
   follows relative imports itself (with named stubs for the network and
   dialogs); the stack helper uses it, so `StackManagement.tsx`,
@@ -218,13 +264,15 @@ UI only hides what would be refused.
   files with only type imports are imported by node tests directly.
 - **Never evaluate JavaScript in the page from a browser test.** The UI's CSP
   has no `'unsafe-eval'`, and Playwright 1.62 runs `page.evaluate`,
-  `locator.evaluate`, `evaluate_all`, `evaluate_handle` and
-  `wait_for_function` by calling `eval` in the page, so they fail in a browser
-  that enforces the CSP (CI's Chrome does; some local builds let it through).
+  `locator.evaluate`, `evaluate_all`, `evaluate_handle`, `wait_for_function`,
+  `all_inner_texts` and `all_text_contents` by calling `eval` in the page, so
+  they fail in a browser that enforces the CSP (CI's Chrome does; some local
+  builds let it through).
   Use locators and `expect` instead: `expect(el).to_be_focused()`,
   `page.locator("dialog :focus")`, `bounding_box()`, `to_have_class`, or
   polling from Python. `tests/frontend/browser_checks.py` has `fits_viewport`
-  (no horizontal overflow, read over DevTools), `focus_within`,
+  (no horizontal overflow, read over DevTools), `focus_within`, `is_focused`,
+  `texts`, `until` (poll a Python predicate), `small_targets` (44 px),
   `scrolls_horizontally` and `cdp_value` (for the rare probe only JavaScript
   can answer). Call `forbid_page_eval(page)` on every new page: it makes any
   stray page evaluation fail locally too.
@@ -249,7 +297,10 @@ python3 tests/frontend/shell.py --output /tmp/shell --screens /tmp/shell-screens
 python3 tests/frontend/containers.py --output /tmp/containers --screens /tmp/containers-screens
 python3 tests/frontend/stack_cards.py --output /tmp/stack-cards --screens /tmp/stack-screens
 python3 tests/frontend/storage_page.py --output /tmp/storage --screens /tmp/storage-screens
+python3 tests/frontend/integration.py --output /tmp/integration --screens /tmp/integration-screens
 ```
+
+All of them run in CI (Playwright 1.62) except the three health tests below.
 
 `health_history.py`, `health_policy.py` and `schedules.py` also need a
 `.cache/b1-*-qualification/frontend-build.json` manifest for the build under
@@ -264,12 +315,45 @@ test.
   `api.ts` that every overview read passes, as the feature clients do.
 - `MediaActivityPanel`, `NetworkGroups`, `ToolsStatus` and `ResolutionPanel`'s
   wider views exist but are not mounted on any page.
-- The internals of the moved Containers components are unchanged (the
-  pager, big buttons). Stacks and Storage are redesigned (see below).
+- Alerts (history, schedules, policy) and the mount form keep their older
+  internals on the new tokens; they are the next candidates for a redesign.
 - IBM Plex is used only when installed. Self-hosted WOFF2 files would be
   allowed by the CSP (`font-src` falls back to `'self'`), at roughly 100–200 KB.
 
+## Open design decisions
+
+Not decided silently; each needs the owner's or a designer's call.
+
+1. **Refresh on Stacks.** Overview, Containers and Storage show the shared
+   "Live / Updated HH:MM:SS" control in the page header; Stacks has its own
+   "Refresh stacks" inside the panel and the reading time in its summary
+   band, because its data is the stack inventory, not the overview. One
+   pattern (a page-level control that refreshes the page's own source, or
+   the shared one plus a separate inventory time) should be chosen.
+2. **Stacks heading.** The page title "Stacks" is followed by the h2
+   "Stacks and services" (a test and VM label). Dropping the h2 would need
+   those suites changed.
+3. **Status case.** Docker words stay lowercase (`exited`) beside LimeOS's
+   sentence-case summaries (`Partly running`). The alternative is to
+   translate Docker states (`Stopped`, `Created`) everywhere, losing the
+   exact Docker word people search for.
+4. **"Stopped" vs "exited".** Filters and counts say "stopped" (= not
+   running: exited, created, paused, dead); pills say Docker's word. Keep, or
+   show "stopped" in pills with the Docker word in the drawer.
+5. **Breakpoints.** The sidebar appears at 980 px but the Containers table
+   only at 1280 px, so 980–1280 px shows cards beside the sidebar. A table
+   with fewer columns in that band is the alternative.
+6. **Overview depth.** The Overview lists up to five containers that need
+   attention and links the rest; whether it should also show stack cards or
+   storage fullness at a glance is open (blocked partly on backend items 2
+   and 6).
+7. **Alerts redesign.** History, schedules and policy work but read as
+   forms and tables; the previous app had no direct equivalent to copy.
+
 ## Needs backend work
+
+Consolidated from the shell, Containers, and Stacks/Storage work.
+
 
 1. **Alerts on the Overview.** The overview carries no alert state, so the
    home page cannot list active alerts without a second read of
@@ -297,9 +381,13 @@ test.
    root filesystem has one (from `HostMetrics.disk_percent`). Pools carry no
    size at all, and no branch list. Disk model, bus, temperature and SMART
    health (the previous app's disk cards) are not observed.
-7. **Container detail.** Start time or uptime and restart count are not in
-   `Resource`. The Containers redesign will want them, and the previous app
-   showed them.
+7. **Container detail.** Start time or uptime, restart count and the exit
+   code are not in `Resource`. The drawer reads the start time from the
+   storage-dependency read (administrators only); without the exit code a
+   stopped stack member beside running ones is the only evidence of an
+   unexpected exit (the attention rule says so). The overview also carries
+   at most 64 containers (the Engine reader's bound; beyond it the docker
+   source says how many were left out).
 8. **Stream rotation.** An explicit end event (or `retry:` and a final
    comment) before the planned 25 s close would let clients tell rotation
    from failure without a timing heuristic.
