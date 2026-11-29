@@ -20,7 +20,7 @@ from pathlib import Path
 
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from containers_fixture import ContainersHousehold  # noqa: E402
@@ -64,6 +64,20 @@ def job_row_focused(page):
     return page.locator(".job-row:focus").count() == 1
 
 
+def settle(page, read, expected, what, timeout=8000):
+    """Wait until read() == expected (state that settles after a render), then say what it was if not."""
+    for _ in range(timeout // 50):
+        value = read()
+        if value == expected:
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"{what}: expected {expected!r}, got {read()!r}")
+
+
+def expect_names(page, expected, ordered=False):
+    settle(page, lambda: names(page) if ordered else sorted(names(page)), expected, "container names")
+
+
 def shot(page, screens, name, full=True):
     if screens:
         page.wait_for_timeout(250)
@@ -85,16 +99,15 @@ def desktop(browser, checks, problems, screens):
     page, fixture = open_page(browser, problems)
     table = page.locator("table.containers-table")
     table.wait_for()
-    assert len(names(page)) == 11, names(page)
+    settle(page, lambda: len(names(page)), 11, "containers listed")
     assert not HEX64.search(table.inner_text()), "a full container ID is shown in the list"
     assert table.locator("tbody tr").first.locator("a.container-name").inner_text() == "audiobookshelf"
     assert "lscr.io/" in table.inner_text() and "jellyfin/jellyfin:10.10.3" in table.inner_text()
-    header = page.locator(".page-description").inner_text()
-    assert "8 running" in header and "3 stopped" in header and "1 needs attention" in header, header
-    assert page.get_by_role("progressbar", name="CPU of prowlarr").get_attribute("aria-valuetext") == "91.0%, very high"
-    assert page.get_by_role("progressbar", name="Memory of lidarr").get_attribute("aria-valuetext") == "Not running"
-    assert page.get_by_role("button", name="Restart", exact=True).count() == 8
-    assert page.get_by_role("button", name="Start", exact=True).count() == 3
+    expect(page.locator(".page-description")).to_contain_text("8 running · 3 stopped · 1 needs attention")
+    expect(page.get_by_role("progressbar", name="CPU of prowlarr")).to_have_attribute("aria-valuetext", "91.0%, very high")
+    expect(page.get_by_role("progressbar", name="Memory of lidarr")).to_have_attribute("aria-valuetext", "Not running")
+    expect(page.get_by_role("button", name="Restart", exact=True)).to_have_count(8)
+    expect(page.get_by_role("button", name="Start", exact=True)).to_have_count(3)
     shot(page, screens, "list-1440.png")
     checks.append("1440: table of all 11 containers, readable images, no 64-character IDs, bars on overview thresholds")
 
@@ -102,26 +115,28 @@ def desktop(browser, checks, problems, screens):
     show = page.get_by_role("group", name="Show")
     show.get_by_role("button", name="Needs attention").click()
     # A stop is not attention (lidarr carries a quieter note instead).
-    assert sorted(names(page)) == ["transmission"], names(page)
-    assert query(page) == "?filter=attention"
+    expect_names(page, ["transmission"])
+    settle(page, lambda: query(page), "?filter=attention", "URL query")
     show.get_by_role("button", name="Running").click()
-    assert len(names(page)) == 8 and "lidarr" not in names(page)
+    settle(page, lambda: len(names(page)), 8, "running containers")
+    assert "lidarr" not in names(page), names(page)
     show.get_by_role("button", name="Stopped").click()
-    assert sorted(names(page)) == ["lidarr", "photo-import", "watchtower"]
+    expect_names(page, ["lidarr", "photo-import", "watchtower"])
     show.get_by_role("button", name="All").click()
     search = page.get_by_role("searchbox", name="Search containers by name, image or stack")
     search.fill("download")
-    assert sorted(names(page)) == ["jackett", "prowlarr", "transmission"], names(page)
-    assert "Showing 3 of 11 containers" in page.locator(".result-line").inner_text()
+    expect_names(page, ["jackett", "prowlarr", "transmission"])
+    expect(page.locator(".result-line")).to_contain_text("Showing 3 of 11 containers")
     search.fill("ghcr")
-    assert names(page) == ["prowlarr"]
+    expect_names(page, ["prowlarr"])
     search.fill("nothing-matches-this")
     page.get_by_text("No containers match").wait_for()
     page.get_by_role("button", name="Clear filters").first.click()
-    assert len(names(page)) == 11 and query(page) == ""
+    settle(page, lambda: len(names(page)), 11, "containers after clearing filters")
+    settle(page, lambda: query(page), "", "URL query after clearing filters")
     page.get_by_label("Sort").select_option("cpu")
-    assert names(page)[:3] == ["prowlarr", "jellyfin", "transmission"], names(page)
-    assert names(page)[-1] in ("lidarr", "photo-import", "watchtower")
+    settle(page, lambda: names(page)[:3], ["prowlarr", "jellyfin", "transmission"], "highest CPU first")
+    assert names(page)[-1] in ("lidarr", "photo-import", "watchtower"), names(page)
     page.get_by_label("Sort").select_option("name")
     show.get_by_role("button", name="Running").click()
     search.fill("media")
@@ -129,25 +144,27 @@ def desktop(browser, checks, problems, screens):
     page.wait_for_url(re.compile(r"filter=running.*q=media"))  # the URL is written once typing pauses
     page.reload()
     page.locator("a.container-name").first.wait_for()
-    assert page.get_by_role("group", name="Show").get_by_role("button", name="Running").get_attribute("aria-pressed") == "true"
-    assert page.get_by_role("searchbox").input_value() == "media"
-    assert sorted(names(page)) == ["jellyfin", "radarr", "sonarr"]
+    expect(page.get_by_role("group", name="Show").get_by_role("button", name="Running")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_role("searchbox")).to_have_value("media")
+    expect_names(page, ["jellyfin", "radarr", "sonarr"])
     page.get_by_role("button", name="Clear filters").first.click()
     group = page.get_by_role("button", name="Group by stack")
     group.click()
-    assert group.get_attribute("aria-pressed") == "true" and query(page) == "?group=stack"
+    expect(group).to_have_attribute("aria-pressed", "true")
+    settle(page, lambda: query(page), "?group=stack", "URL query")
+    expect(page.locator(".group-heading")).to_have_count(3)
     headings = texts(page.locator(".group-heading"))
     assert [h.split("\n")[0].strip() for h in headings] == ["downloads", "media", "Not in a stack"], headings
     assert "3 of 4 running" in headings[1] and "3 of 3 running" in headings[0] and "2 of 4 running" in headings[2], headings
-    assert page.locator('th[scope="colgroup"]').count() == 3
+    expect(page.locator('th[scope="colgroup"]')).to_have_count(3)
     shot(page, screens, "grouped-1440.png")
     show.get_by_role("button", name="Needs attention").click()
-    assert "1 shown" in page.locator(".group-heading").first.inner_text()
-    assert page.locator(".group-heading").count() == 1
+    expect(page.locator(".group-heading")).to_have_count(1)
+    expect(page.locator(".group-heading").first).to_contain_text("1 shown")
     page.goto(f"{BASE}/containers?group=stack&filter=stopped&sort=memory")
     page.locator(".group-heading").first.wait_for()
-    assert page.get_by_role("group", name="Show").get_by_role("button", name="Stopped").get_attribute("aria-pressed") == "true"
-    assert page.get_by_label("Sort").input_value() == "memory"
+    expect(page.get_by_role("group", name="Show").get_by_role("button", name="Stopped")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_label("Sort")).to_have_value("memory")
     page.goto(f"{BASE}/containers")
     page.locator("a.container-name").first.wait_for()
     checks.append("filters (incl. needs attention), search, sort and group by stack with running-of-total; URL reproduces the view")
@@ -158,32 +175,34 @@ def desktop(browser, checks, problems, screens):
     page.keyboard.press("Enter")
     menu = page.get_by_role("menu", name="More actions for jellyfin")
     menu.wait_for()
-    assert more.get_attribute("aria-expanded") == "true"
+    expect(more).to_have_attribute("aria-expanded", "true")
     start = menu.get_by_role("menuitem", name="Start", exact=True)
-    assert focused(start) and not start.is_enabled()
-    assert "It is already running" in start.inner_text()
+    expect(start).to_be_focused()
+    expect(start).to_be_disabled()
+    expect(start).to_contain_text("It is already running")
     page.keyboard.press("ArrowDown")
-    assert focused(menu.get_by_role("menuitem", name="Stop", exact=True))
+    expect(menu.get_by_role("menuitem", name="Stop", exact=True)).to_be_focused()
     page.keyboard.press("End")
-    assert focused(menu.get_by_role("menuitem", name="Details", exact=True))
+    expect(menu.get_by_role("menuitem", name="Details", exact=True)).to_be_focused()
     page.keyboard.press("ArrowDown")
-    assert focused(start)
+    expect(start).to_be_focused()
     page.keyboard.press("l")
-    assert focused(menu.get_by_role("menuitem", name="Logs", exact=True))
+    expect(menu.get_by_role("menuitem", name="Logs", exact=True)).to_be_focused()
     shot(page, screens, "menu-1440.png", full=False)
     page.keyboard.press("Enter")  # an aria-disabled item does nothing; Logs opens the log dialog
     page.get_by_role("dialog", name="Logs · jellyfin").wait_for()
     page.keyboard.press("Escape")
     page.get_by_role("dialog", name="Logs · jellyfin").wait_for(state="hidden")
-    assert focused(more), "focus did not return to the menu button"
+    expect(more, "focus did not return to the menu button").to_be_focused()
     page.keyboard.press("ArrowDown")
     menu.wait_for()
     start = menu.get_by_role("menuitem", name="Start", exact=True)
     start.press("Enter")
-    assert menu.is_visible() and page.locator("dialog[open]").count() == 0
+    expect(menu).to_be_visible()
+    expect(page.locator("dialog[open]"), "an unavailable item opened a dialog").to_have_count(0)
     page.keyboard.press("Escape")
     menu.wait_for(state="hidden")
-    assert focused(more)
+    expect(more).to_be_focused()
     more.click()
     menu.wait_for()
     page.mouse.click(5, 5)
@@ -196,28 +215,30 @@ def desktop(browser, checks, problems, screens):
     restart.click()
     dialog = page.get_by_role("dialog", name="Restart sonarr")
     dialog.get_by_role("button", name="Approve and restart").wait_for()
-    assert "linuxserver/sonarr:latest" in dialog.inner_text()
+    # The plan details arrive after the button: wait for them (CI failed on a bare read here).
+    expect(dialog).to_contain_text("linuxserver/sonarr:latest")
+    expect(dialog.get_by_role("button", name="Approve and restart")).to_be_enabled()
     shot(page, screens, "approve-1440.png", full=False)
     for _ in range(6):
         page.keyboard.press("Tab")
-        assert focus_within(page, "dialog[open]")
+        expect(page.locator("dialog[open]:focus, dialog[open] :focus"), "focus left the dialog").to_have_count(1)
     fixture.hold_jobs = True
     dialog.get_by_role("button", name="Approve and restart").click()
     dialog.wait_for(state="hidden")
-    assert focused(restart)
+    expect(restart).to_be_focused()
     badge = row.locator(".row-job")
     badge.wait_for()
-    assert badge.inner_text().startswith("Restart queued"), badge.inner_text()
-    assert not row.get_by_role("button", name="Restart", exact=True).is_enabled()
+    expect(badge).to_have_text(re.compile(r"^Restart queued"))
+    expect(row.get_by_role("button", name="Restart", exact=True)).to_be_disabled()
     page.get_by_role("heading", name="Recent container operations").wait_for()
-    assert "Restart · sonarr · 000000000000" in page.locator(".job-row").first.inner_text()
+    expect(page.locator(".job-row").first).to_contain_text("Restart · sonarr · 000000000000")
     badge.click()
     until(lambda: job_row_focused(page), page, what="focus on the job row")
     overviews = fixture.overview_calls
     fixture.hold_jobs = False
     page.locator(".job-row").first.get_by_text("succeeded", exact=True).wait_for(timeout=10000)
     badge.wait_for(state="detached")
-    assert fixture.overview_calls > overviews, "the overview was not re-read when the job settled"
+    settle(page, lambda: fixture.overview_calls > overviews, True, "the overview re-read when the job settled")
     checks.append("restart: preview, approval, row shows the job in flight and links to it, re-reads the overview when it settles")
 
     # Stop from the menu: the row becomes exited without a manual refresh.
@@ -228,10 +249,10 @@ def desktop(browser, checks, problems, screens):
     stop = page.get_by_role("dialog", name="Stop radarr")
     stop.get_by_role("button", name="Approve and stop").click()
     stop.wait_for(state="hidden")
-    assert focused(more)
+    expect(more).to_be_focused()
     row.get_by_text("exited", exact=True).wait_for(timeout=10000)
     row.get_by_role("button", name="Start", exact=True).wait_for()
-    assert fixture.jobs[-1]["plan"]["operation"] == "stop"
+    assert fixture.jobs[-1]["plan"]["operation"] == "stop", fixture.jobs[-1]["plan"]
     checks.append("stop from the actions menu: focus returns to the menu button, the row turns exited by itself")
 
     # Logs: tail, truncation, auto-refresh only while open and visible, wrap and copy.
@@ -240,35 +261,36 @@ def desktop(browser, checks, problems, screens):
     logs_button.click()
     logs = page.get_by_role("dialog", name="Logs · jellyfin")
     logs.locator(".container-logs").wait_for()
-    assert fixture.log_calls[calls:] == [100]
     logs.get_by_text("Showing the last 100 lines.").wait_for()
+    settle(page, lambda: fixture.log_calls[calls:], [100], "log reads")
     logs.get_by_label("Lines to show").select_option("200")
     logs.get_by_text("Output reached the size limit.", exact=True).wait_for()
     logs.get_by_text("Showing the newest 141 of the last 200 lines.").wait_for()
     logs.get_by_label("Lines to show").select_option("50")
     logs.get_by_text("Showing the last 50 lines.").wait_for()
-    assert fixture.log_calls[calls:] == [100, 200, 50]
-    assert logs.get_by_text("Output reached the size limit.", exact=True).count() == 0
+    settle(page, lambda: fixture.log_calls[calls:], [100, 200, 50], "log reads")
+    expect(logs.get_by_text("Output reached the size limit.", exact=True)).to_have_count(0)
     wrap = logs.get_by_role("button", name="Wrap lines")
-    assert wrap.get_attribute("aria-pressed") == "true"
+    expect(wrap).to_have_attribute("aria-pressed", "true")
     wrap.click()
-    assert "nowrap" in logs.locator(".container-logs").get_attribute("class")
+    expect(logs.locator(".container-logs")).to_have_class(re.compile(r"\bnowrap\b"))
     auto = logs.get_by_role("button", name="Auto-refresh off")
     auto.click()
     logs.get_by_role("button", name="Auto-refresh on").wait_for()
-    page.wait_for_timeout(5600)
-    assert len(fixture.log_calls) - calls == 4, fixture.log_calls[calls:]
+    # One auto-refresh read every 5 s: at least one more within ~8 s, and not a burst.
+    settle(page, lambda: len(fixture.log_calls) - calls >= 4, True, "an auto-refresh read")
+    assert len(fixture.log_calls) - calls <= 5, fixture.log_calls[calls:]
     shot(page, screens, "logs-1440.png", full=False)
     page.keyboard.press("Escape")
     logs.wait_for(state="hidden")
-    assert focused(logs_button)
+    expect(logs_button).to_be_focused()
     after = len(fixture.log_calls)
     page.wait_for_timeout(6000)
     assert len(fixture.log_calls) == after, "logs were read after the dialog closed"
     logs_button.click()
     logs.locator(".container-logs").wait_for()
-    assert logs.get_by_role("button", name="Auto-refresh off").count() == 1
-    assert fixture.log_calls[-1] == 50
+    expect(logs.get_by_role("button", name="Auto-refresh off")).to_have_count(1)
+    settle(page, lambda: fixture.log_calls[-1], 50, "the reopened dialog's line count")
     page.keyboard.press("Escape")
     lidarr = page.locator("tr", has=page.locator("a.container-name", has_text="lidarr"))
     lidarr.get_by_role("button", name="Logs", exact=True).click()
@@ -282,14 +304,15 @@ def desktop(browser, checks, problems, screens):
     name.click()
     drawer = page.get_by_role("dialog", name="jellyfin")
     drawer.wait_for()
-    assert query(page) == "?container=jellyfin"
-    text = drawer.inner_text()
-    assert "0" * 63 + "1" in text and "Docker Hub" in text and "10.10.3" in text, text
+    settle(page, lambda: query(page), "?container=jellyfin", "URL query")
+    for fragment in ("0" * 63 + "1", "Docker Hub", "10.10.3"):
+        expect(drawer).to_contain_text(fragment)
     drawer.get_by_text("/srv/config/jellyfin").wait_for()
-    assert "read-only" in drawer.inner_text() and "2026" in drawer.locator(".detail-facts").inner_text()
-    assert fixture.storage_calls == storage + 1
+    expect(drawer).to_contain_text("read-only")
+    expect(drawer.locator(".detail-facts")).to_contain_text("2026")
+    settle(page, lambda: fixture.storage_calls, storage + 1, "storage-dependency reads")
     drawer.get_by_role("button", name="Copy container ID").wait_for()
-    assert drawer.get_by_role("button", name="Start", exact=True).count() == 0
+    expect(drawer.get_by_role("button", name="Start", exact=True)).to_have_count(0)
     shot(page, screens, "detail-1440.png", full=False)
     page.keyboard.press("Escape")
     drawer.wait_for(state="hidden")
@@ -312,8 +335,8 @@ def desktop(browser, checks, problems, screens):
     fixture.stale_docker = True
     page.get_by_role("button", name="Refresh now").click()
     page.get_by_text("Docker readings are out of date").wait_for()
-    assert page.get_by_role("progressbar", name="CPU of prowlarr").get_attribute("aria-valuetext").startswith("Unknown")
-    assert "91.0%" not in page.locator("table.containers-table").inner_text()
+    expect(page.get_by_role("progressbar", name="CPU of prowlarr")).to_have_attribute("aria-valuetext", re.compile(r"^Unknown"))
+    expect(page.locator("table.containers-table")).not_to_contain_text("91.0%")
     shot(page, screens, "stale-1440.png", full=False)
     fixture.stale_docker = False
     fixture.overview_down = True
@@ -350,12 +373,13 @@ def page_small_targets(page):
 
 def mobile(browser, checks, problems, screens):
     page, fixture = open_page(browser, problems, width=390, height=844)
-    assert page.locator("table.containers-table").count() == 0
-    assert page.locator("li.container-card").count() == 11
+    expect(page.locator("li.container-card")).to_have_count(11)
+    expect(page.locator("table.containers-table")).to_have_count(0)
     assert no_overflow(page)
     assert not page_small_targets(page), page_small_targets(page)
     shot(page, screens, "list-390.png")
     page.get_by_role("button", name="Group by stack").click()
+    expect(page.locator(".group-heading").first).to_be_visible()
     assert no_overflow(page)
     assert not page_small_targets(page), page_small_targets(page)
     shot(page, screens, "grouped-390.png")
@@ -391,7 +415,7 @@ def operator(browser, checks, problems):
     drawer.wait_for()
     drawer.get_by_text("Storage mounts are shown to accounts that may manage storage").wait_for()
     drawer.get_by_role("button", name="Restart", exact=True).wait_for()
-    assert fixture.storage_calls == 0
+    assert fixture.storage_calls == 0, "an operator's drawer read storage mounts"
     checks.append("operator: lifecycle controls, no storage read and a plain explanation instead of mounts")
     page.close()
 
@@ -405,8 +429,8 @@ def viewer(browser, checks, problems, screens):
     page.get_by_role("link", name="sonarr", exact=True).click()
     drawer = page.get_by_role("dialog", name="sonarr")
     drawer.wait_for()
-    assert drawer.get_by_role("button", name="Restart", exact=True).count() == 0
-    assert "Your recent operations" not in drawer.inner_text()
+    expect(drawer.get_by_role("button", name="Restart", exact=True)).to_have_count(0)
+    expect(drawer).not_to_contain_text("Your recent operations")
     page.keyboard.press("Escape")
     shot(page, screens, "viewer-1440.png")
     forbidden = [p for p, _ in fixture.calls if p.startswith(("/api/v1/container", "/api/v1/storage", "/api/v1/jobs"))]
