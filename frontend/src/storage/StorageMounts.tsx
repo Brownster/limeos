@@ -27,7 +27,9 @@ function SessionStorageMounts({ csrf, expired }: { csrf: string; expired: () => 
   const trigger = useRef<HTMLButtonElement>(null);
   useOwnerEffect(() => {
     void controller.start();
-    const timer = window.setInterval(() => { if (!document.hidden) void controller.refreshJobs(); }, 3000);
+    // Follow a mount job while one is in flight; otherwise there is nothing to poll for.
+    const inFlight = () => controller.getSnapshot().jobs.some((job) => job.state === "queued" || job.state === "running" || job.state === "verifying");
+    const timer = window.setInterval(() => { if (!document.hidden && inFlight()) void controller.refreshJobs(); }, 3000);
     return () => { window.clearInterval(timer); controller.dispose(); };
   }, [controller]);
   useEffect(() => {
