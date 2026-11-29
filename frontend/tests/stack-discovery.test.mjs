@@ -227,3 +227,73 @@ test("a household inventory with more than 16 containers in all decodes (the 16 
   value.stacks[0].services[0].members = Array.from({ length: 65 }, (_, i) => member(1000 + i, true));
   assert.throws(() => decodeStackInventory(value), StackReadError);
 });
+
+test("every stack inventory bound is the core's, reached exactly and refused one past it", () => {
+  // Bounds from crates/domain/src/deployment/discovery.rs: 8 stacks, 16 declared
+  // services, 64 Engine containers in all (members plus omitted); counts,
+  // services and outside projects are bounded only through those.
+  const id = (n) => `container:${n.toString(16).padStart(64, "0")}`;
+  const member = (n, running = true) => ({ container: { resource: id(n), image: `sha256:${"a".repeat(64)}`, started_at: "2026-11-01T00:00:00Z", running }, one_off: false });
+  const tally = (rows) => ({ ordinary: rows.length, running: rows.filter(m => m.container.running).length, one_offs: 0, one_off_running: 0 });
+  const service = (name, rows, declared = true) => ({ name, declared, runtime: rows.length ? "running" : "no_containers", counts: tally(rows), members: rows });
+  const outside = (i, rows) => ({ project: { name: `outside${i}`, working_directory: `/srv/outside${i}`, config_files: [`/srv/outside${i}/compose.yaml`] }, relation: "not_registered", services: [service("tool", rows)] });
+  const accepts = (value, why) => assert.doesNotThrow(() => decodeStackInventory(value), why);
+  const refuses = (value, why) => assert.throws(() => decodeStackInventory(value), StackReadError, why);
+  const oneStack = (rows) => {
+    const value = clone(); const stack = value.stacks.splice(1) && value.stacks[0];
+    stack.services = [service("app", rows)]; stack.counts = tally(rows); stack.runtime = "running"; stack.missing_services = 0;
+    value.other_projects = []; value.standalone_containers = 0; return value;
+  };
+
+  // One stack of 20 containers in one service (counts past 16).
+  accepts(oneStack(Array.from({ length: 20 }, (_, i) => member(100 + i))), "20-container stack");
+  // 64 members: counts at their bound.
+  accepts(oneStack(Array.from({ length: 64 }, (_, i) => member(100 + i))), "64-container stack");
+  const over = oneStack(Array.from({ length: 64 }, (_, i) => member(100 + i)));
+  over.stacks[0].counts.ordinary = 65; over.stacks[0].counts.running = 65; refuses(over, "count past 64");
+
+  // 17 outside projects, then 64 (one container each), then 65.
+  for (const [n, ok] of [[17, true], [64, true], [65, false]]) {
+    const value = oneStack([]); value.stacks[0].services = [service("app", [])]; value.stacks[0].counts = tally([]); value.stacks[0].runtime = "no_containers"; value.stacks[0].missing_services = 1;
+    value.other_projects = Array.from({ length: n }, (_, i) => outside(i, [member(500 + i)]));
+    (ok ? accepts : refuses)(value, `${n} outside projects`);
+  }
+
+  // A stack's services: 16 declared plus undeclared services with members, up to 16 + 64.
+  const wide = oneStack([]);
+  wide.stacks[0].services = [
+    ...Array.from({ length: 16 }, (_, i) => service(`declared${i}`, [])),
+    ...Array.from({ length: 64 }, (_, i) => service(`extra${i}`, [member(700 + i)], false)),
+  ];
+  wide.stacks[0].counts = { ordinary: 64, running: 64, one_offs: 0, one_off_running: 0 }; wide.stacks[0].missing_services = 16;
+  wide.stacks[0].issues = ["undeclared_services"]; wide.stacks[0].runtime = "partial";
+  accepts(wide, "80 services");
+  wide.stacks[0].services.push(service("one-more", [])); refuses(wide, "81 services");
+
+  // Services of one outside project: 64, then 65.
+  for (const [n, ok] of [[64, true], [65, false]]) {
+    const value = oneStack([]); value.stacks[0].counts = tally([]); value.stacks[0].runtime = "no_containers"; value.stacks[0].missing_services = 1;
+    value.other_projects = [outside(0, [])];
+    value.other_projects[0].services = Array.from({ length: n }, (_, i) => service(`svc${i}`, [member(900 + i)]));
+    (ok ? accepts : refuses)(value, `${n} services in one outside project`);
+  }
+
+  // Members plus omitted containers share the 64.
+  const shared = oneStack(Array.from({ length: 60 }, (_, i) => member(100 + i)));
+  shared.truncated_containers = 4; shared.unattributed_containers = 0;
+  shared.omitted_containers = Array.from({ length: 4 }, (_, i) => ({ resource: id(5000 + i), project: null, reason: "changing" }));
+  accepts(shared, "60 members + 4 omitted");
+  shared.omitted_containers.push({ resource: id(6000), project: null, reason: "changing" }); refuses(shared, "60 members + 5 omitted");
+
+  // Stacks: 8, then 9; missing services: 16, then 17.
+  const many = clone(); const base = many.stacks[0];
+  many.stacks = Array.from({ length: 8 }, (_, i) => ({ ...structuredClone(base), stack: `s${i}`, project: `s${i}`, working_directory: `/opt/stacks/s${i}`, config_files: [`/opt/stacks/s${i}/compose.yaml`],
+    services: base.services.map(s => ({ ...structuredClone(s), members: [] , counts: s.counts && tally([]), runtime: s.counts ? "no_containers" : s.runtime })),
+    counts: base.counts && tally([]), runtime: base.counts ? "no_containers" : base.runtime }));
+  many.other_projects = []; many.omitted_containers = []; many.truncated_containers = 0;
+  accepts(many, "8 stacks");
+  many.stacks.push({ ...structuredClone(many.stacks[0]), stack: "s8", project: "s8", working_directory: "/opt/stacks/s8", config_files: ["/opt/stacks/s8/compose.yaml"] });
+  refuses(many, "9 stacks");
+  const missing = oneStack([]); missing.stacks[0].missing_services = 16; accepts(missing, "16 missing services");
+  missing.stacks[0].missing_services = 17; refuses(missing, "17 missing services");
+});

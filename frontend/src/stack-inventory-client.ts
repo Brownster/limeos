@@ -31,9 +31,31 @@ function source(v: unknown): void {
   integer(r.valid_for_millis,90_000);
   if(r.state!=="fresh" && r.valid_for_millis!==0)invalid();
 }
+/*
+ * Bounds, each taken from the core's construction in
+ * crates/domain/src/deployment/discovery.rs (and discovery/cohort.rs):
+ * - MAX_STACKS = 8 declarations and MAX_SERVICES = 16 declared services per
+ *   stack (admit); missing_services counts declared services, so at most 16.
+ * - MAX_ENGINE_CONTAINERS = 64 Engine members in one inventory (admit), with
+ *   members plus omitted containers together within it (cohort.rs
+ *   check_omitted). Not a per-stack bound: MAX_STACK_MEMBERS (16) limits
+ *   whole-stack actions only.
+ * - Counts are tallies of member rows (counts, totals) and a project matches at
+ *   most one declaration, so each count field is at most 64.
+ * - A stack lists its declared services plus each undeclared service that has a
+ *   member (services): at most 16 + 64.
+ * - Other projects are the distinct Compose projects of members, capped only
+ *   through the members: at most 64, each listing only services with a member:
+ *   at most 64.
+ * - The whole report is at most MAX_REPORT_BYTES (64 KiB), enforced in body().
+ */
+const MAX_STACKS = 8;
+const MAX_SERVICES = 16;
+const MAX_ENGINE_CONTAINERS = 64;
+const MAX_STACK_SERVICES = MAX_SERVICES + MAX_ENGINE_CONTAINERS;
 function counts(v: unknown): void {
   const r = record(v);
-  for (const field of ["ordinary", "running", "one_offs", "one_off_running"]) integer(r[field], 16);
+  for (const field of ["ordinary", "running", "one_offs", "one_off_running"]) integer(r[field], MAX_ENGINE_CONTAINERS);
   if ((r.running as number) > (r.ordinary as number) || (r.one_off_running as number) > (r.one_offs as number)) invalid();
 }
 function project(v: unknown): void {
@@ -41,8 +63,6 @@ function project(v: unknown): void {
   const files = list(r.config_files, 4); if (files.length === 0) invalid();
   for (const f of files) text(f, 512);
 }
-/** The core keeps at most this many Engine containers in one inventory (discovery.rs MAX_ENGINE_CONTAINERS). */
-const MAX_ENGINE_CONTAINERS = 64;
 export function decodeStackInventory(value: unknown): StackInventory {
   const r = record(value); if (r.version !== 1) invalid(); integer(r.generated_at);
   source(r.catalog); source(r.engine);
@@ -51,7 +71,7 @@ export function decodeStackInventory(value: unknown): StackInventory {
   if (r.truncated_containers === undefined) r.truncated_containers = null;
   if (r.omitted_containers === undefined) r.omitted_containers = [];
   if (r.unattributed_containers === undefined) r.unattributed_containers = null;
-  nullableInteger(r.standalone_containers, 64); nullableInteger(r.truncated_containers, 65535);
+  nullableInteger(r.standalone_containers, MAX_ENGINE_CONTAINERS); nullableInteger(r.truncated_containers, 65535);
   nullableInteger(r.unattributed_containers, 65535);
   let members = 0; const ids = new Set<string>();
   const services = (value: unknown, max: number) => {
@@ -61,7 +81,6 @@ export function decodeStackInventory(value: unknown): StackInventory {
       bool(s.declared); choice(s.runtime, runtimes);
       if (s.counts !== null) counts(s.counts);
       if ((s.runtime === "unknown" || s.runtime === "conflict") !== (s.counts === null)) invalid();
-      // The inventory bounds the Engine list (64), not a stack: 16 is the cap for whole-stack actions only.
       const rows = list(s.members, MAX_ENGINE_CONTAINERS);
       if (s.counts === null && rows.length !== 0) invalid();
       for (const value of rows) {
@@ -74,12 +93,12 @@ export function decodeStackInventory(value: unknown): StackInventory {
     }
   };
   const stacks = new Set<string>();
-  for (const value of list(r.stacks, 8)) {
+  for (const value of list(r.stacks, MAX_STACKS)) {
     const s = record(value); const id = text(s.stack, 64); if (stacks.has(id)) invalid(); stacks.add(id);
     project({ name: s.project, working_directory: s.working_directory, config_files: s.config_files });
     choice(s.runtime, runtimes); if (s.counts !== null) counts(s.counts);
     if ((s.runtime === "unknown" || s.runtime === "conflict") !== (s.counts === null)) invalid();
-    nullableInteger(s.missing_services, 16); if ((s.counts === null) !== (s.missing_services === null)) invalid();
+    nullableInteger(s.missing_services, MAX_SERVICES); if ((s.counts === null) !== (s.missing_services === null)) invalid();
     const files = record(s.files); choice(files.state, ["not_inspected", "conflict", "unsupported", "unavailable"]);
     if (files.state === "conflict") {
       const names = list(files.candidates, 4); if (names.length < 2 || new Set(names).size !== names.length) invalid();
@@ -89,17 +108,18 @@ export function decodeStackInventory(value: unknown): StackInventory {
     const issues = list(s.issues, issueNames.length);
     for (const issue of issues) choice(issue, issueNames);
     if (new Set(issues).size !== issues.length) invalid();
-    services(s.services, 32);
+    services(s.services, MAX_STACK_SERVICES);
   }
   const projects = new Set<string>();
-  for (const value of list(r.other_projects, 16)) {
+  for (const value of list(r.other_projects, MAX_ENGINE_CONTAINERS)) {
     const p = record(value); project(p.project); const name = text(record(p.project).name, 64);
     if (projects.has(name)) invalid(); projects.add(name);
     choice(p.relation, ["not_registered", "catalog_unknown", "engine_mismatch", "identity_conflict", "overlapping"]);
-    services(p.services, 16);
+    services(p.services, MAX_ENGINE_CONTAINERS);
   }
   // Left-out containers are distinct, never members, and only from a fresh Engine.
-  const omitted = list(r.omitted_containers, 64);
+  const omitted = list(r.omitted_containers, MAX_ENGINE_CONTAINERS);
+  if (members + omitted.length > MAX_ENGINE_CONTAINERS) invalid();
   if (r.truncated_containers === null && (omitted.length !== 0 || r.unattributed_containers !== null)) invalid();
   const left = new Set<string>();
   for (const value of omitted) {
