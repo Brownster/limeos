@@ -40,10 +40,12 @@ function isErrorEnvelope(value: unknown): value is ErrorEnvelope {
   );
 }
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const timeout = AbortSignal.timeout(12_000);
   const response = await fetch(`/api/v1${path}`, {
     ...init,
     credentials: "same-origin",
-    signal: AbortSignal.timeout(12_000),
+    // A caller's signal (a superseded read) and the timeout both cancel.
+    signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
   });
   if (!response.ok) {
     const error: unknown = await response.json().catch(() => null);

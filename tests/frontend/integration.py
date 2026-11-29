@@ -292,6 +292,95 @@ def lifecycle(browser, checks, problems):
     page.close()
 
 
+def release_quietly(fixture):
+    try:
+        fixture.release()
+    except Exception:  # the page aborted the request first: that is the point
+        fixture.held = []
+
+
+def superseded_reads(browser, checks, problems):
+    """A slow answer for one container or line count never lands under another."""
+    fixture = ContainersHousehold(HOST)
+    page = open_page(browser, problems, fixture)
+    page.goto(f"{BASE}/containers")
+    page.locator("a.container-name").first.wait_for()
+    reads = lambda: len([c for c in fixture.calls if c[0] == "/api/v1/storage/container-dependencies"])
+
+    # B4: jellyfin's mounts read is slow; its drawer closes and sonarr's opens.
+    fixture.intercept("GET", "/api/v1/storage/container-dependencies", "hold")
+    page.get_by_role("link", name="jellyfin", exact=True).first.click()
+    drawer = page.get_by_role("dialog", name="jellyfin")
+    drawer.wait_for()
+    for _ in range(100):
+        if fixture.held:
+            break
+        page.wait_for_timeout(50)
+    assert fixture.held
+    page.keyboard.press("Escape")
+    drawer.wait_for(state="hidden")
+    page.get_by_role("link", name="sonarr", exact=True).first.click()
+    sonarr = page.get_by_role("dialog", name="sonarr")
+    sonarr.get_by_text("/srv/config/sonarr", exact=False).wait_for()
+    release_quietly(fixture)
+    page.wait_for_timeout(500)
+    assert "/srv/config/jellyfin" not in sonarr.inner_text(), "jellyfin's late answer landed in sonarr's drawer"
+    before = reads()
+    page.keyboard.press("Escape")
+    page.get_by_role("link", name="radarr", exact=True).first.click()
+    page.get_by_role("dialog", name="radarr").get_by_text("/srv/config/radarr", exact=False).wait_for()
+    assert reads() == before, "a second drawer within a minute read every container's mounts again"
+    page.keyboard.press("Escape")
+    checks.append("drawer mounts: a superseded read is dropped, answers stay with their container, one read serves a minute of drawers")
+
+    # B5: switching line count while a read is slow reads the new count and labels it from its own answer.
+    row_of(page, "jellyfin").get_by_role("button", name="Logs", exact=True).click()
+    logs = page.get_by_role("dialog", name="Logs · jellyfin")
+    logs.get_by_text("Showing the last 100 lines.").wait_for()
+    fixture.intercept("GET", "/api/v1/containers/*", "hold")
+    logs.get_by_label("Lines to show").select_option("200")
+    for _ in range(100):
+        if fixture.held:
+            break
+        page.wait_for_timeout(50)
+    assert fixture.held
+    logs.get_by_label("Lines to show").select_option("50")
+    logs.get_by_text("Showing the last 50 lines.").wait_for()
+    release_quietly(fixture)
+    page.wait_for_timeout(500)
+    assert logs.get_by_text("Showing the last 50 lines.").count() == 1
+    assert logs.locator(".container-logs").inner_text().strip().count("\n") + 1 <= 51  # 50 lines (+ the fixture's redaction line)
+    page.keyboard.press("Escape")
+    checks.append("logs: changing the line count during a slow read reads the new count; the note matches the text shown")
+    page.close()
+
+
+def layout(browser, checks, problems, screens=None):
+    """The Containers table beside the sidebar: nothing clipped or overflowing at common widths."""
+    for width in (1024, 1280, 1366, 1440):
+        fixture = ContainersHousehold(HOST)
+        page = open_page(browser, problems, fixture, width, 900)
+        page.goto(f"{BASE}/containers")
+        page.locator("a.container-name").first.wait_for()
+        settle(page)
+        assert fits_viewport(page), width
+        surface = page.locator(".container-list-area").bounding_box()
+        clipped = []
+        for control in page.locator(".container-list-area button, .container-list-area a").all():
+            box = control.bounding_box()
+            if box and control.is_visible() and (box["x"] < surface["x"] - 1 or box["x"] + box["width"] > surface["x"] + surface["width"] + 1):
+                clipped.append((control.inner_text().strip() or control.get_attribute("aria-label"), round(box["x"] + box["width"]), round(surface["x"] + surface["width"])))
+        assert not clipped, (width, clipped[:5])
+        for cell in page.locator(".container-list-area td, .container-list-area th").all()[:80]:
+            box = cell.bounding_box()
+            assert box is None or box["x"] + box["width"] <= surface["x"] + surface["width"] + 1, (width, cell.inner_text()[:40])
+        if screens and width in (1280, 1366):
+            screens.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screens / f"containers-{width}.png"), full_page=True)
+        page.close()
+    checks.append("Containers at 1024, 1280, 1366 and 1440 px: no clipped controls or cells, no page overflow")
+
+
 def load(browser, checks, problems):
     fixture = ContainersHousehold(HOST)
     page = open_page(browser, problems, fixture)
@@ -407,17 +496,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--screens", type=Path)
+    parser.add_argument("--only", action="append", help="run only these parts (by function name); for local iteration")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     checks, problems = [], []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True, args=["--disable-dev-shm-usage"])
         try:
-            links(browser, checks, problems)
-            honesty(browser, checks, problems)
-            lifecycle(browser, checks, problems)
-            load(browser, checks, problems)
-            roles(browser, checks, problems)
+            parts = [
+                ("links", lambda: links(browser, checks, problems)),
+                ("honesty", lambda: honesty(browser, checks, problems)),
+                ("lifecycle", lambda: lifecycle(browser, checks, problems)),
+                ("superseded_reads", lambda: superseded_reads(browser, checks, problems)),
+                ("layout", lambda: layout(browser, checks, problems, args.screens)),
+                ("load", lambda: load(browser, checks, problems)),
+                ("roles", lambda: roles(browser, checks, problems)),
+            ]
+            for name, run in parts:
+                if not args.only or name in args.only:
+                    run()
             if args.screens:
                 args.screens.mkdir(parents=True, exist_ok=True)
                 screens(browser, problems, args.screens)

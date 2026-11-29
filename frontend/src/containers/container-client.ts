@@ -18,7 +18,7 @@ export class DecodeError extends Error {
   }
 }
 
-type Fetch = <T>(path: string) => Promise<T>;
+type Fetch = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 function exact(value: unknown, keys: string[], what: string): Record<string, unknown> {
@@ -115,8 +115,8 @@ export function decodeContainerStorage(value: unknown): ContainerStorageInventor
 
 export function containerClient(fetch: Fetch) {
   return {
-    logs: async (resource: string, tail: number) =>
-      decodeLogs(await fetch<unknown>(`/containers/${encodeURIComponent(resource.slice(10))}/logs?tail=${tail}`), resource),
-    storage: async () => decodeContainerStorage(await fetch<unknown>("/storage/container-dependencies")),
+    logs: async (resource: string, tail: number, signal?: AbortSignal) =>
+      decodeLogs(await fetch<unknown>(`/containers/${encodeURIComponent(resource.slice(10))}/logs?tail=${tail}`, signal ? { signal } : undefined), resource),
+    storage: async (signal?: AbortSignal) => decodeContainerStorage(await fetch<unknown>("/storage/container-dependencies", signal ? { signal } : undefined)),
   };
 }

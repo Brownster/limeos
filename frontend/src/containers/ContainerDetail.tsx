@@ -24,6 +24,8 @@ import { healthCue, statusCue } from "./ContainerList";
 import { jobAnchor } from "./OperationsList";
 
 const client = containerClient(request);
+/** A storage-dependency read is reused for drawers opened within this long. */
+export const MOUNTS_REUSE_SECONDS = 60;
 
 type Mounts =
   | { state: "idle" | "loading" }
@@ -81,25 +83,52 @@ export function ContainerDetail({ name, row, docker, now, jobs, canManage, canRe
     if (!open && element.open) element.close();
   }, [open]);
 
-  const loadMounts = useCallback(() => {
-    if (!canReadStorage) return;
+  // The read inspects every container on the host: one answer serves every
+  // drawer opened within a minute, a superseded read is aborted, and an answer
+  // is shown only for the container it was asked for. Never on a timer.
+  const recent = useRef<{ at: number; view: Awaited<ReturnType<typeof client.storage>> } | null>(null);
+  const reading = useRef<AbortController | null>(null);
+  const loadMounts = useCallback((force = true) => {
+    reading.current?.abort();
+    reading.current = null;
+    if (!canReadStorage || !resourceId) return;
+    const show = (view: NonNullable<typeof recent.current>["view"]) => {
+      const consumer = view.inventory.containers.find((c) => c.container.resource === resourceId) ?? null;
+      setMounts({ state: "ready", consumer, observedAt: view.inventory.observed_at });
+    };
+    if (!force && recent.current && Date.now() / 1000 - recent.current.at < MOUNTS_REUSE_SECONDS) {
+      show(recent.current.view);
+      return;
+    }
+    const controller = new AbortController();
+    reading.current = controller;
     setMounts({ state: "loading" });
     client
-      .storage()
+      .storage(controller.signal)
       .then((view) => {
-        const consumer = view.inventory.containers.find((c) => c.container.resource === resourceId) ?? null;
-        setMounts({ state: "ready", consumer, observedAt: view.inventory.observed_at });
+        if (controller.signal.aborted) return;
+        recent.current = { at: Date.now() / 1000, view };
+        show(view);
       })
       .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.detail.code === "forbidden") setMounts({ state: "forbidden" });
         else setMounts({ state: "error", error });
+      })
+      .finally(() => {
+        if (reading.current === controller) reading.current = null;
       });
   }, [canReadStorage, resourceId]);
 
-  // One read per opening of a container (and on request).
+  // One read per opening (reusing a read from the last minute); closing or
+  // switching container aborts the read in flight.
   useEffect(() => {
-    if (open && resourceId) loadMounts();
+    if (open && resourceId) loadMounts(false);
     else setMounts({ state: "idle" });
+    return () => {
+      reading.current?.abort();
+      reading.current = null;
+    };
   }, [open, resourceId, loadMounts]);
 
   const current = docker.state === "fresh";
@@ -137,7 +166,7 @@ export function ContainerDetail({ name, row, docker, now, jobs, canManage, canRe
             <p className="detail-attention"><Icon name="warning" size={16} /><span><strong>Needs attention:</strong> {row.attention}.</span></p>
           )}
           {row.note && (
-            <p className="detail-note"><Icon name="info" size={16} /><span><strong>{row.note}.</strong> {STOPPED_EXPLANATION}</span></p>
+            <p className="detail-stopped"><Icon name="info" size={16} /><span><strong>{row.note}.</strong> {STOPPED_EXPLANATION}</span></p>
           )}
           {canManage && (
             <div className="detail-actions" role="group" aria-label={`Actions for ${row.name}`}>
@@ -234,7 +263,7 @@ export function ContainerDetail({ name, row, docker, now, jobs, canManage, canRe
             {!canReadStorage && <p className="detail-note">Storage mounts are shown to accounts that may manage storage (administrators).</p>}
             {mounts.state === "loading" && <p className="detail-note" role="status">Reading mounts from the host…</p>}
             {mounts.state === "forbidden" && <p className="detail-note">Your account isn't allowed to read storage mounts. An administrator can see them here.</p>}
-            {mounts.state === "error" && <StateMessage kind="error" compact error={mounts.error} subject="Storage mounts" onRetry={loadMounts} />}
+            {mounts.state === "error" && <StateMessage kind="error" compact error={mounts.error} subject="Storage mounts" onRetry={() => loadMounts(true)} />}
             {ready && !ready.consumer && <p className="detail-note">The host's mount read did not include this container (it reads at most 64).</p>}
             {ready?.consumer && (ready.consumer.mounts.length === 0 ? <p className="detail-note">No bind mounts or volumes.</p> : (
               <ul className="mount-list">
@@ -249,7 +278,7 @@ export function ContainerDetail({ name, row, docker, now, jobs, canManage, canRe
               </ul>
             ))}
             {(ready || mounts.state === "error") && (
-              <button type="button" className="quiet" onClick={loadMounts}>Read mounts again</button>
+              <button type="button" className="quiet" onClick={() => loadMounts(true)}>Read mounts again</button>
             )}
           </section>
         </div>

@@ -476,7 +476,7 @@
   font-size: var(--text-sm);
 }
 .detail-attention .icon { color: var(--warning); margin-top: 2px; }
-.detail-note {
+.detail-stopped {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -488,7 +488,7 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
-.detail-note .icon { color: var(--info); margin-top: 2px; }
+.detail-stopped .icon { color: var(--info); margin-top: 2px; }
 .detail-actions {
   display: flex;
   flex-wrap: wrap;

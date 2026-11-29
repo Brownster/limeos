@@ -31,7 +31,9 @@ export function LogsDialog({ target, onClosed }: { target: LogsTarget | null; on
   const titleId = useId();
   const output = useRef<HTMLPreElement>(null);
   const [tail, setTail] = useState<LogTail>(100);
-  const [logs, setLogs] = useState<ContainerLogs | null>(null);
+  /** The shown logs with the line count they were asked for: the note is computed from the response it belongs to. */
+  const [shown, setShown] = useState<{ logs: ContainerLogs; tail: number } | null>(null);
+  const logs = shown?.logs ?? null;
   const [readAt, setReadAt] = useState<number | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -40,7 +42,8 @@ export function LogsDialog({ target, onClosed }: { target: LogsTarget | null; on
   const [open, setOpen] = useState(false);
   const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   const current = useRef<LogsTarget | null>(null);
-  const inFlight = useRef(false);
+  /** The newest read; a new target or line count aborts and replaces it. */
+  const latest = useRef<{ target: LogsTarget; lines: number; controller: AbortController } | null>(null);
   const stick = useRef(true);
   const alive = useRef(true);
   useEffect(() => {
@@ -52,22 +55,30 @@ export function LogsDialog({ target, onClosed }: { target: LogsTarget | null; on
 
   const read = useCallback(async (lines: number) => {
     const target = current.current;
-    if (!target || inFlight.current) return;
-    inFlight.current = true;
+    if (!target) return;
+    const running = latest.current;
+    // The same read already on its way (an auto-refresh tick): let it finish.
+    if (running && running.target === target && running.lines === lines) return;
+    running?.controller.abort();
+    const request = { target, lines, controller: new AbortController() };
+    latest.current = request;
+    const mine = () => alive.current && latest.current === request && current.current === target;
     setPending(true);
     try {
-      const value = await client.logs(target.resource.id, lines);
-      if (!alive.current || current.current !== target) return;
+      const value = await client.logs(target.resource.id, lines, request.controller.signal);
+      if (!mine()) return;
       const box = output.current;
       stick.current = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 24;
-      setLogs(value);
+      setShown({ logs: value, tail: lines });
       setReadAt(Date.now() / 1000);
       setError(null);
     } catch (e) {
-      if (alive.current && current.current === target) setError(e);
+      if (mine()) setError(e);
     } finally {
-      inFlight.current = false;
-      if (alive.current) setPending(false);
+      if (latest.current === request) {
+        latest.current = null;
+        if (alive.current) setPending(false);
+      }
     }
   }, []);
 
@@ -76,7 +87,9 @@ export function LogsDialog({ target, onClosed }: { target: LogsTarget | null; on
     if (!target) return;
     current.current = target;
     stick.current = true;
-    setLogs(null);
+    latest.current?.controller.abort();
+    latest.current = null;
+    setShown(null);
     setError(null);
     setReadAt(null);
     setAuto(false);
@@ -114,6 +127,8 @@ export function LogsDialog({ target, onClosed }: { target: LogsTarget | null; on
   function closed() {
     const was = current.current;
     current.current = null;
+    latest.current?.controller.abort();
+    latest.current = null;
     setOpen(false);
     setAuto(false);
     onClosed();
@@ -148,7 +163,7 @@ export function LogsDialog({ target, onClosed }: { target: LogsTarget | null; on
         <CopyButton value={logs?.text ?? ""} label="Copy log lines" target={() => output.current} />
       </div>
       <p className="log-meta">
-        <span role="status">{logs ? logNote(tail, logs.text, logs.truncated) : pending ? "Reading logs…" : ""}</span>
+        <span role="status">{shown ? logNote(shown.tail, shown.logs.text, shown.logs.truncated) : pending ? "Reading logs…" : ""}{shown && pending && shown.tail !== tail ? ` · reading the last ${tail}…` : ""}</span>
         {readAt !== null && <span className="log-read"> Read at {formatClock(readAt)}{auto ? (hidden ? "; auto-refresh paused while this tab is hidden" : "; refreshing every 5 s") : ""}.</span>}
       </p>
       {logs?.truncated && (
