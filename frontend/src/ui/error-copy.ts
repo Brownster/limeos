@@ -37,8 +37,24 @@ const copy: Record<string, (subject: string) => [string, string]> = {
   state_not_durable: (s) => [`${s} couldn't be recorded safely`, "Nothing was changed. Try again shortly."],
 };
 
+/**
+ * The host answered, but not in a form the page reads: a strict decoder
+ * refused it (OverviewDecodeError, the container client's DecodeError) or the
+ * body was not JSON (SyntaxError). Told apart by name, so this file needs no
+ * imports.
+ */
+const UNREADABLE = new Set(["OverviewDecodeError", "DecodeError", "SyntaxError"]);
+export const isUnreadable = (error: unknown): error is Error => error instanceof Error && UNREADABLE.has(error.name);
+
 export function describeError(error: unknown, subject: string): FriendlyError {
   const value = envelope(error);
+  if (!value && isUnreadable(error)) {
+    return {
+      title: `${subject} came back in a form this page can't read`,
+      detail: "The host answered, but not in the shape this version of LimeOS expects. Reload the page; if it keeps happening, the page and the host may be different versions, so quote the details below.",
+      reference: null, serverMessage: error.message.slice(0, 512), code: "unreadable", retry: true,
+    };
+  }
   if (!value) {
     return {
       title: `${subject} can't be read right now`,

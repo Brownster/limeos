@@ -15,6 +15,7 @@ import type {
 export class DecodeError extends Error {
   constructor(what: string) {
     super(`The host sent ${what} LimeOS couldn't read.`);
+    this.name = "DecodeError";
   }
 }
 

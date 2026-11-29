@@ -30,7 +30,8 @@ export function HistorySection({ refreshKey, expired }: { refreshKey: number; ex
     setError(null);
     void api
       .history(range)
-      .then(decodeHistory)
+      // An answer for another range is an error, not a wait that never ends.
+      .then((value) => decodeHistory(value, range))
       .then((next) => { if (active) setHistory(next); })
       .catch((e: unknown) => {
         if (!active) return;
@@ -40,7 +41,8 @@ export function HistorySection({ refreshKey, expired }: { refreshKey: number; ex
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [range, refreshKey, attempt, expired]);
-  const shown = history && (history.range ?? range) === range ? history : null;
+  // Until the new range arrives (or fails), the previous one is not shown as it.
+  const shown = history && history.range === range ? history : null;
   const stopped = shown ? historyStale(shown.points, shown.bucket_seconds, Date.now() / 1000) : null;
   const lastAt = shown?.points.at(-1)?.at ?? null;
   const minutes = shown ? shown.bucket_seconds / 60 : null;

@@ -30,6 +30,7 @@ from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser_checks import fits_viewport, forbid_page_eval, small_targets  # noqa: E402
 from containers_fixture import ContainersHousehold  # noqa: E402
+from household_fixture import history  # noqa: E402
 
 HOST = "limeos-integration.invalid"
 BASE = f"https://{HOST}"
@@ -222,6 +223,21 @@ def honesty(browser, checks, problems):
     assert row_of(page, "lidarr").locator(".row-note").count() == 0
     fixture.docker_warnings = []
     checks.append("a truncated Engine list is said on the Overview and Containers and no sibling-based note or stack claim is made")
+
+    # History the page can't use: an answer for another range, or a malformed
+    # body, is an error that says so, never "couldn't reach the host" and
+    # never a "Loading…" that doesn't end.
+    section = page.locator('section[aria-labelledby="history-title"]')
+    for answer in (lambda asked: history("7d" if asked != "7d" else "24h"), lambda asked: {**history(asked), "points": "none"}):
+        fixture.history_answer = answer
+        page.goto(f"{BASE}/")
+        expect(section).to_contain_text("came back in a form this page can't read", timeout=8000)
+        expect(section).not_to_contain_text("couldn't reach the host")
+        expect(section.get_by_text("Loading performance history")).to_have_count(0)
+    fixture.history_answer = None
+    page.reload()
+    expect(section.locator(".chart-card").first).to_be_visible(timeout=8000)
+    checks.append("history for another range or in a malformed shape is an error saying so, not unreachable and not endless loading")
     page.close()
 
 

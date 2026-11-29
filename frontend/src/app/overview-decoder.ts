@@ -89,13 +89,18 @@ export function decodeOverview(value: unknown): Overview {
 const RANGES = new Set(["24h", "7d", "30d"]);
 const MAX_POINTS = 10_000;
 
-/** GET /system/history, strictly: the chart and its table read every field. */
-export function decodeHistory(value: unknown): MetricHistory {
+/**
+ * GET /system/history, strictly: the chart and its table read every field.
+ * With `asked`, an answer for a different range is refused too.
+ */
+export function decodeHistory(value: unknown, asked?: MetricHistory["range"]): MetricHistory {
   const o = object(value, "history");
   const points = has(o, "points", "history");
   if (!Array.isArray(points) || points.length > MAX_POINTS) fail("history.points", `expected a list of at most ${MAX_POINTS}`);
+  const range = oneOf<MetricHistory["range"]>(has(o, "range", "history"), RANGES, "history.range");
+  if (asked !== undefined && range !== asked) fail("history.range", `asked for ${asked}, got ${range}`);
   return {
-    range: oneOf(has(o, "range", "history"), RANGES, "history.range"),
+    range,
     from: finite(has(o, "from", "history"), "history.from", 0),
     to: finite(has(o, "to", "history"), "history.to", 0),
     bucket_seconds: finite(has(o, "bucket_seconds", "history"), "history.bucket_seconds", 1),

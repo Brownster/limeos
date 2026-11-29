@@ -166,6 +166,27 @@ test("errors: friendly copy first, reference kept for support", () => {
   assert.match(offline.detail, /couldn't reach the host/);
   assert.match(describeError({ detail: { code: "brand_new", message: "x", retry: true, audit_id: "r" } }, "X").detail, /quote the reference/);
 });
+test("errors: an answer the page can't read is not called unreachable", () => {
+  const decodeFailures = [
+    new OverviewDecodeError("history.points[3].at", "expected a finite number"),
+    new SyntaxError("Unexpected token < in JSON at position 0"),
+    Object.assign(new Error("The host sent logs LimeOS couldn't read."), { name: "DecodeError" }),
+  ];
+  for (const failure of decodeFailures) {
+    const e = describeError(failure, "Performance history");
+    assert.equal(e.title, "Performance history came back in a form this page can't read", failure.name);
+    assert.doesNotMatch(e.detail, /couldn't reach/);
+    assert.equal(e.serverMessage, failure.message);
+    assert.equal(e.code, "unreadable");
+    assert.equal(e.retry, true);
+  }
+});
+test("history: an answer for another range than asked is refused", () => {
+  const value = { range: "7d", from: 0, to: 1, bucket_seconds: 3600, legacy_history: "", points: [] };
+  assert.equal(decodeHistory(value).range, "7d");
+  assert.equal(decodeHistory(value, "7d").range, "7d");
+  assert.throws(() => decodeHistory(value, "24h"), (e) => e instanceof OverviewDecodeError && e.field === "history.range" && /asked for 24h, got 7d/.test(e.message));
+});
 
 test("formatting says unknown instead of zero", () => {
   assert.equal(formatPercent(null), "Unknown");

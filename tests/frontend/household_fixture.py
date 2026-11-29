@@ -439,6 +439,9 @@ class Household:
         # e.g. the Engine reader's cap: "The Engine holds 80 containers; the first 64 are shown, …"
         self.docker_warnings = []
         self.history_lag = 0
+        # A function of the asked range returning the history body, to answer
+        # wrongly (another range, a malformed body); None answers correctly.
+        self.history_answer = None
         self.mutations = []
         self.intercepts = {}
         self.held = []
@@ -511,7 +514,10 @@ class Household:
                 "audit_id": "fixture-stream",
             }
         if path == "/api/v1/system/history":
-            return 200, history(query.get("range", ["24h"])[0], lag=self.history_lag)
+            asked = query.get("range", ["24h"])[0]
+            if self.history_answer is not None:
+                return 200, self.history_answer(asked)
+            return 200, history(asked, lag=self.history_lag)
         if path == "/api/v1/deployment/stacks":
             if self.stacks_mode == "error":
                 return 503, {
