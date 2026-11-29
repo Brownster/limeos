@@ -207,3 +207,23 @@ test("an inventory with an unidentified container blocks and explains every stac
   assert.match(html, /Compose labels could not be read/);
   assert.match(html, /2 Engine containers&#x27; Compose project could not be identified/);
 });
+
+test("a household inventory with more than 16 containers in all decodes (the 16 cap is per whole-stack action)", () => {
+  // Synthetic, shaped like a real host: one stack of 14 running services, one
+  // stopped stack of 3, a project outside the stacks root with 1.
+  const value = clone();
+  const id = (n) => `container:${n.toString(16).padStart(64, "0")}`;
+  const member = (n, running) => ({ container: { resource: id(n), image: `sha256:${"a".repeat(64)}`, started_at: "2026-11-01T00:00:00Z", running }, one_off: false });
+  const service = (name, n, running) => ({ name, declared: true, runtime: running ? "running" : "stopped", counts: { ordinary: 1, running: running ? 1 : 0, one_offs: 0, one_off_running: 0 }, members: [member(n, running)] });
+  const stack = value.stacks[0];
+  stack.services = Array.from({ length: 14 }, (_, i) => service(`svc${i}`, 100 + i, true));
+  stack.counts = { ordinary: 14, running: 14, one_offs: 0, one_off_running: 0 }; stack.runtime = "running";
+  value.stacks.push({ ...structuredClone(stack), stack: "chat", project: "chat", working_directory: "/opt/stacks/chat", config_files: ["/opt/stacks/chat/compose.yaml"],
+    runtime: "stopped", counts: { ordinary: 3, running: 0, one_offs: 0, one_off_running: 0 },
+    services: Array.from({ length: 3 }, (_, i) => service(`chat${i}`, 200 + i, false)) });
+  value.other_projects = [{ project: { name: "outside", working_directory: "/srv/outside", config_files: ["/srv/outside/compose.yaml"] }, relation: "not_registered", services: [service("tool", 300, false)] }];
+  assert.equal(decodeStackInventory(value).stacks[0].services.length, 14);
+  // Still bounded: more than 64 Engine containers in one inventory is refused.
+  value.stacks[0].services[0].members = Array.from({ length: 65 }, (_, i) => member(1000 + i, true));
+  assert.throws(() => decodeStackInventory(value), StackReadError);
+});

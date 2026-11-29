@@ -41,6 +41,8 @@ function project(v: unknown): void {
   const files = list(r.config_files, 4); if (files.length === 0) invalid();
   for (const f of files) text(f, 512);
 }
+/** The core keeps at most this many Engine containers in one inventory (discovery.rs MAX_ENGINE_CONTAINERS). */
+const MAX_ENGINE_CONTAINERS = 64;
 export function decodeStackInventory(value: unknown): StackInventory {
   const r = record(value); if (r.version !== 1) invalid(); integer(r.generated_at);
   source(r.catalog); source(r.engine);
@@ -59,12 +61,13 @@ export function decodeStackInventory(value: unknown): StackInventory {
       bool(s.declared); choice(s.runtime, runtimes);
       if (s.counts !== null) counts(s.counts);
       if ((s.runtime === "unknown" || s.runtime === "conflict") !== (s.counts === null)) invalid();
-      const rows = list(s.members, 16);
+      // The inventory bounds the Engine list (64), not a stack: 16 is the cap for whole-stack actions only.
+      const rows = list(s.members, MAX_ENGINE_CONTAINERS);
       if (s.counts === null && rows.length !== 0) invalid();
       for (const value of rows) {
         const m = record(value); bool(m.one_off); const c = record(m.container);
         const id = text(c.resource, 74); if (!/^container:[0-9a-f]{64}$/.test(id) || ids.has(id)) invalid();
-        ids.add(id); members++; if (members > 16) invalid();
+        ids.add(id); members++; if (members > MAX_ENGINE_CONTAINERS) invalid();
         if (!/^sha256:[0-9a-f]{64}$/.test(text(c.image, 71))) invalid();
         text(c.started_at, 64); bool(c.running);
       }
