@@ -178,8 +178,19 @@ export function inventoryFacts(inventory: StorageInventory): Map<string, Filesys
 }
 
 /** fstab entries no observed filesystem answers to: often a disk that is missing. */
+/**
+ * /etc/fstab entries that name a disk no device carries: the disk may be
+ * unplugged or failing. Only an entry the reader could identify (a filesystem
+ * UUID or a device number) can be missing; one it could not (a pseudo
+ * filesystem such as /proc, or a PARTUUID=/LABEL= entry it does not resolve)
+ * proves nothing and is left out, as is one whose mount point a device is
+ * mounted at right now.
+ */
 export function unmatchedFstab(inventory: StorageInventory): { mountpoint: string; uuid: string | null; managed: boolean }[] {
+  const mountedAt = new Set(inventory.devices.flatMap((d) => d.mounts.map((m) => m.mountpoint)));
   return inventory.fstab_entries
+    .filter((e) => e.filesystem_uuid !== null || e.device !== null)
+    .filter((e) => !mountedAt.has(e.mountpoint))
     .filter((e) => !inventory.devices.some((d) => e.filesystem_uuid === d.filesystem_uuid || (e.device !== null && e.device.major === d.device.major && e.device.minor === d.device.minor)))
     .map((e) => ({ mountpoint: e.mountpoint, uuid: e.filesystem_uuid, managed: e.managed }));
 }

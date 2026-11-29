@@ -116,3 +116,18 @@ test("inventory client: one same-origin GET, refusals told apart, bodies capped"
   await assert.rejects(readStorageInventory(new AbortController().signal, async () => new Response(new Uint8Array(70_000))), StorageInventoryError);
   await assert.rejects(readStorageInventory(new AbortController().signal, async () => new Response("{not json")), StorageInventoryError);
 });
+
+test("fstab entries the reader could not identify are not reported as missing disks", () => {
+  // Synthetic, shaped like a Raspberry Pi: /proc, and root and boot by PARTUUID
+  // (no UUID or device number in the inventory), beside a UUID entry that is present.
+  const value = inventory().inventory;
+  const present = value.devices[0];
+  value.fstab_entries = [
+    { filesystem_uuid: null, device: null, mountpoint: "/proc", managed: false },
+    { filesystem_uuid: null, device: null, mountpoint: "/", managed: false },
+    { filesystem_uuid: null, device: null, mountpoint: "/boot/firmware", managed: false },
+    { filesystem_uuid: present.filesystem_uuid, device: null, mountpoint: "/mnt/present", managed: false },
+    { filesystem_uuid: "gone", device: null, mountpoint: "/mnt/old", managed: false },
+  ];
+  assert.deepEqual(unmatchedFstab(value).map((e) => e.mountpoint), ["/mnt/old"]);
+});

@@ -21,6 +21,8 @@ export function StoragePage({ session, expired }: PageProps) {
   const summary = storageSummary(tree, value?.host, rootLastKnown);
   const facts = useMemo(() => (inventory.value ? inventoryFacts(inventory.value) : null), [inventory.value]);
   const missing = inventory.value ? unmatchedFstab(inventory.value) : [];
+  // What the storage and pool readers said about their reading, as written.
+  const readerNotes = value ? value.sources.filter((s) => s.source === "storage" || s.source === "pools").flatMap((s) => s.warnings) : [];
   const stale = value ? value.sources.filter((s) => (s.source === "storage" || s.source === "pools") && sourceStale(s, now)) : [];
   return (
     <>
@@ -35,6 +37,11 @@ export function StoragePage({ session, expired }: PageProps) {
           {stale.length > 0 && <p className="storage-banner" role="status">
             {stale.map((s) => s.source === "pools" ? "Pool" : "Disk").join(" and ")} readings are out of date, so what is mounted may have changed since.
           </p>}
+          {readerNotes.length > 0 && (
+            <ul className="storage-notes" aria-label="Notes from the storage reader">
+              {readerNotes.map((note, i) => <li key={i}>{note}</li>)}
+            </ul>
+          )}
           <StorageSummaryBand summary={summary} />
           {missing.length > 0 && <StateMessage kind="unavailable" compact title={`${missing.length === 1 ? "An /etc/fstab entry has" : `${missing.length} /etc/fstab entries have`} no matching disk`}>
             {missing.map((m) => m.mountpoint).join(", ")}: the disk may be unplugged or failing. It was listed in /etc/fstab{missing.some((m) => m.managed) ? " (by LimeOS)" : ""} but isn't present now.

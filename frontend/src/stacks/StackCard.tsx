@@ -35,14 +35,14 @@ const healthTone = (health: string): Tone => (health === "unhealthy" ? "danger" 
  * known. The service is named too when the container's name doesn't say it
  * (Compose names containers `project-service-1`, so usually it does).
  */
-function MemberLine({ member, service }: { member: MemberRow; service: ServiceRow }) {
+function MemberLine({ member, service, registered = true }: { member: MemberRow; service: ServiceRow; registered?: boolean }) {
   const showService = !member.name || !member.name.toLowerCase().includes(service.name.toLowerCase());
   const body = (
     <>
       <span className={`member-dot tone-bg-${member.tone}`} aria-hidden="true" />
       <span className={member.name ? "member-name" : "member-name member-id"}>{member.label}</span>
       {showService && <span className="member-service"><span className="sr-only">service </span>{service.name}</span>}
-      {!service.declared && <Badge tone="warning">not in registration</Badge>}
+      {registered && !service.declared && <Badge tone="warning">not in registration</Badge>}
       {member.oneOff && <Badge>one-off</Badge>}
       {member.health && <Badge tone={healthTone(member.health)}>{member.health}</Badge>}
       {member.note && <span className="member-note" title={STOPPED_EXPLANATION}>{member.note}<span className="sr-only">. {STOPPED_EXPLANATION}</span></span>}
@@ -55,17 +55,18 @@ function MemberLine({ member, service }: { member: MemberRow; service: ServiceRo
 }
 
 /** Every service's containers as one list; a service without one says so. */
-export function ServiceList({ rows, label, previous }: { rows: ServiceRow[]; label: string; previous: boolean }) {
+/** `registered` false: a project outside the catalog, whose services are never "in registration". */
+export function ServiceList({ rows, label, previous, registered = true }: { rows: ServiceRow[]; label: string; previous: boolean; registered?: boolean }) {
   if (rows.length === 0) return <p className="stack-service-empty">No services are recorded for this stack.</p>;
   return (
     <ul className="stack-members" aria-label={label}>
       {rows.flatMap((service) => service.members.length > 0
-        ? service.members.map((m) => <li key={m.resource}><MemberLine member={m} service={service} /></li>)
+        ? service.members.map((m) => <li key={m.resource}><MemberLine member={m} service={service} registered={registered} /></li>)
         : [<li key={`service:${service.name}`}>
           <span className="member-row member-empty">
             <span className="member-dot tone-bg-neutral" aria-hidden="true" />
             <span className="member-name">{service.name}</span>
-            {!service.declared && <Badge tone="warning">not in registration</Badge>}
+            {registered && !service.declared && <Badge tone="warning">not in registration</Badge>}
             <span className="member-state">{previous ? "no current reading" : "no container"}</span>
           </span>
         </li>])}
@@ -214,7 +215,7 @@ export function OtherProjectCard({ row, index, live, previous }: { row: OtherPro
         </div>
         <div className="stack-card-badges"><Badge tone={row.relation === "not_registered" ? "neutral" : "warning"}>{relationLabels[row.relation]}</Badge></div>
       </header>
-      <ServiceList rows={rows} label={`Services in ${row.project.name}`} previous={previous} />
+      <ServiceList rows={rows} label={`Services in ${row.project.name}`} previous={previous} registered={false} />
       <StackDetails name={row.project.name} project={row.project.name} directory={row.project.working_directory} files={row.project.config_files} rows={rows} previous={previous} />
     </article>
   );

@@ -191,3 +191,14 @@
 }
 .storage-mounts-panel .mount-lead { color: var(--text-muted); font-size: var(--text-sm); }
 .storage-mounts-panel h3 { font-size: var(--text-sm); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em; }
+
+.storage-notes {
+  margin: 0;
+  padding: 10px 14px 10px 30px;
+  border-left: 2px solid var(--info);
+  border-radius: var(--radius-sm);
+  background: var(--info-soft);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.storage-notes li + li { margin-top: 4px; }

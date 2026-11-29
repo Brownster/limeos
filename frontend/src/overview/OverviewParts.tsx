@@ -121,8 +121,9 @@ export function Workloads({ value, docker, now }: { value: Overview; docker: Sou
             <Badge tone={tone(containers.attention ? "warning" : "neutral")}>{containers.attention} need attention</Badge>
           </Stat>
         </Link>
-        <Link to="/stacks" className="stat-link" aria-label={`Stacks: ${stacks.total} in total, ${stacks.running} running, ${stacks.partial} partly running, ${stacks.stopped} stopped`}>
-          <Stat label="Stacks" icon="stacks" value={stacks.total}>
+        <Link to="/stacks" className="stat-link" aria-label={`Compose projects: ${stacks.total} in total, ${stacks.running} running, ${stacks.partial} partly running, ${stacks.stopped} stopped`}>
+          {/* The observer's Compose projects: registered stacks and any other project. */}
+          <Stat label="Compose projects" icon="stacks" value={stacks.total}>
             <Badge tone={tone("success")}>{stacks.running} running</Badge>
             <Badge tone={tone(stacks.partial && !truncation.truncated ? "warning" : "neutral")}>{stacks.partial} partly running</Badge>
             <Badge tone="neutral">{stacks.stopped} stopped</Badge>

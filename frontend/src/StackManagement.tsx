@@ -157,7 +157,7 @@ function SummaryBand({ value, summary, unhealthy, current }: { value: StackInven
     <div className="summary-cell">
       <p className="summary-label">Service containers</p>
       <p className="summary-value">{services ? `${services.running} / ${services.total}` : "Unknown"}</p>
-      <MetricBar value={services && services.total > 0 ? (services.running / services.total) * 100 : null} tone={services && services.running === services.total ? "success" : "warning"}
+      <MetricBar value={services && services.total > 0 ? (services.running / services.total) * 100 : null} tone={services && services.running === services.total ? "success" : summary.partial > 0 ? "warning" : "neutral"}
         label="Service containers running" valueText={services ? `${services.running} of ${services.total} running` : "Unknown"} />
     </div>
     <div className="summary-cell">
