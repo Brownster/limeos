@@ -201,6 +201,97 @@ def honesty(browser, checks, problems):
     page.close()
 
 
+def lifecycle(browser, checks, problems):
+    """Approve flows: per-container submissions, no dismissal mid-request, refusals not retried."""
+    fixture = ContainersHousehold(HOST)
+    page = open_page(browser, problems, fixture)
+    page.goto(f"{BASE}/containers")
+    page.locator("a.container-name").first.wait_for()
+    ids = {c["name"]: c["id"] for c in fixture.containers}
+    sent = lambda path: [m for m in fixture.mutations if m["path"] == path]
+    plans_for = lambda name: [m for m in sent("/api/v1/container/plans") if m["body"]["resource"] == ids[name]]
+    approvals = lambda: [m for m in fixture.mutations if m["path"].endswith("/approval")]
+    queues = lambda: sent("/api/v1/container/jobs")
+
+    def open_restart(name):
+        row_of(page, name).get_by_role("button", name="Restart", exact=True).click()
+        dialog = page.get_by_role("dialog", name=f"Restart {name}")
+        dialog.wait_for()
+        return dialog
+
+    # A: the queue response is lost after the host queued it.
+    fixture.intercept("POST", "/api/v1/container/jobs", "lose")
+    a = open_restart("sonarr")
+    a.get_by_role("button", name="Approve and restart").click()
+    a.get_by_role("button", name="Retry same request").wait_for()
+    first = queues()[-1]["body"]
+    a_plan, a_key = first["proposal"]["plan"]["id"], first["idempotency_key"]
+    assert first["proposal"]["plan"]["expected"]["resource"] == ids["sonarr"]
+    a.get_by_role("button", name="Close restart preview").click()
+    a.wait_for(state="hidden")
+
+    # B: another container's dialog knows nothing of A's retained request.
+    b = open_restart("radarr")
+    b.get_by_role("button", name="Approve and restart").wait_for()
+    assert b.get_by_role("button", name="Retry same request").count() == 0
+    assert "interrupted" not in b.inner_text()
+    b.get_by_role("button", name="Approve and restart").click()
+    b.wait_for(state="hidden")
+    second = queues()[-1]["body"]
+    assert second["proposal"]["plan"]["expected"]["resource"] == ids["radarr"], second
+    assert second["proposal"]["plan"]["id"] != a_plan and second["idempotency_key"] != a_key
+
+    # Reopening A resumes its request: no new plan, the same plan and key.
+    planned = len(plans_for("sonarr"))
+    a = open_restart("sonarr")
+    a.get_by_role("button", name="Retry same request").click()
+    a.wait_for(state="hidden")
+    assert len(plans_for("sonarr")) == planned == 1
+    retry = queues()[-1]["body"]
+    assert (retry["proposal"]["plan"]["id"], retry["idempotency_key"]) == (a_plan, a_key)
+    assert [m["body"]["idempotency_key"] for m in queues()].count(a_key) == 2  # the lost one and its retry
+    assert len([m for m in approvals() if f"/plans/{a_plan}/" in m["path"]]) == 1
+    checks.append("approve flow: an interrupted request stays with its container; another container's dialog plans its own; reopening resumes with the same plan and key")
+
+    # While the queue request is in flight the dialog cannot be dismissed.
+    fixture.intercept("POST", "/api/v1/container/jobs", "hold")
+    c = open_restart("jackett")
+    c.get_by_role("button", name="Approve and restart").click()
+    for _ in range(100):
+        if fixture.held:
+            break
+        page.wait_for_timeout(50)
+    assert fixture.held, "the queue request never arrived"
+    expect(c.get_by_role("button", name="Close restart preview")).to_be_disabled()
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    assert c.is_visible()
+    fixture.release()
+    c.wait_for(state="hidden")
+    checks.append("approve flow: Close and Escape do nothing while the queue request is in flight")
+
+    # A definite refusal of the approval is not offered as a retry.
+    fixture.intercept("POST", "/api/v1/container/plans/*", ("refuse", 409, "expired"))
+    queued = len(queues())
+    d = open_restart("navidrome")
+    d.get_by_role("button", name="Approve and restart").click()
+    d.get_by_text("The host refused the restart").wait_for()
+    assert d.get_by_role("button", name="Retry same request").count() == 0
+    assert len(queues()) == queued
+    d.get_by_role("button", name="Review again").click()
+    d.get_by_role("button", name="Approve and restart").wait_for()
+    assert len(plans_for("navidrome")) == 2
+    d.get_by_role("button", name="Close restart preview").click()
+    checks.append("approve flow: a refused approval offers Review again (a new plan), never a retry, and queues nothing")
+
+    # Every mutating call carried the session's CSRF token; one queue per approval (plus the one retry).
+    assert fixture.mutations and all(m["csrf"] == fixture.session["csrf_token"] for m in fixture.mutations), fixture.mutations
+    keys = [m["body"]["idempotency_key"] for m in queues()]
+    assert len(set(keys)) == len([m for m in approvals()]) - 1, (keys, len(approvals()))  # the refused approval queued nothing
+    checks.append("every mutating request carried the CSRF header; exactly one request key per accepted approval")
+    page.close()
+
+
 def load(browser, checks, problems):
     fixture = ContainersHousehold(HOST)
     page = open_page(browser, problems, fixture)
@@ -324,6 +415,7 @@ def main():
         try:
             links(browser, checks, problems)
             honesty(browser, checks, problems)
+            lifecycle(browser, checks, problems)
             load(browser, checks, problems)
             roles(browser, checks, problems)
             if args.screens:

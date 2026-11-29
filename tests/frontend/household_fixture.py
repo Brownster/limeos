@@ -439,6 +439,9 @@ class Household:
         # e.g. the Engine reader's cap: "The Engine holds 80 containers; the first 64 are shown, …"
         self.docker_warnings = []
         self.history_lag = 0
+        self.mutations = []
+        self.intercepts = {}
+        self.held = []
         self.overview_down = False
         # Stack inventory: "household" (default), "wire" (the Rust-bound
         # fixture), "reader_down" or "error".
@@ -584,6 +587,24 @@ class Household:
             return 200, {"job": job, "events": [], "receipt": receipt}
         raise AssertionError(f"Unexpected stack request: {method} {path}")
 
+    def intercept(self, method, path, *actions):
+        """Queue actions for the next matching requests: "hold", "lose" or ("refuse", status, code).
+        A path ending in "*" matches by prefix."""
+        self.intercepts.setdefault((method, path), []).extend(actions)
+
+    def intercept_for(self, method, path):
+        for (m, p), actions in self.intercepts.items():
+            if m == method and actions and (p == path or (p.endswith("*") and path.startswith(p[:-1]))):
+                return actions.pop(0)
+        return None
+
+    def release(self):
+        """Answer every held request now."""
+        held, self.held = self.held, []
+        for route, path, method, query, body in held:
+            status, data = self.api(path, method, query, body)
+            route.fulfill(status=status, content_type="application/json", body="" if data is None else json.dumps(data))
+
     def respond(self, route):
         request = route.request
         url = urlsplit(request.url)
@@ -592,7 +613,22 @@ class Household:
         if path.startswith("/api/"):
             body = request.post_data_json if request.post_data else None
             self.calls.append((path, request.method))
+            if request.method != "GET":
+                # Every mutating call, with the CSRF header it carried.
+                self.mutations.append({"path": path, "method": request.method, "body": body, "csrf": request.headers.get("x-csrf-token")})
+            action = self.intercept_for(request.method, path)
+            if action == "hold":
+                self.held.append((route, path, request.method, parse_qs(url.query), body))
+                return
+            if isinstance(action, tuple) and action[0] == "refuse":
+                route.fulfill(status=action[1], content_type="application/json",
+                              body=json.dumps({"code": action[2], "message": "Refused by the fixture", "retry": False, "audit_id": "fixture-refused"}))
+                return
             status, data = self.api(path, request.method, parse_qs(url.query), body)
+            if action == "lose":
+                # The host acted; the response never arrives.
+                route.abort("connectionreset")
+                return
             route.fulfill(
                 status=status,
                 content_type="application/json",

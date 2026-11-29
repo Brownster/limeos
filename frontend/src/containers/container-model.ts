@@ -190,6 +190,20 @@ const STUCK = new Set(["needs_intervention", "outcome_unknown"]);
 export const jobInFlight = (job: RestartJob) => IN_FLIGHT.has(job.state);
 export const jobStuck = (job: RestartJob) => STUCK.has(job.state);
 
+/**
+ * Whether a failed approval or queue request may have reached the host
+ * (network failure, timeout, 5xx), so the same request with the same key is
+ * the only safe retry. A definite 4xx refusal (an error envelope with a
+ * refusing code, or an HTTP 4xx) means the plan or approval is dead.
+ * Same rule as the stack flow (StackActions isInterrupted).
+ */
+const REFUSALS = new Set(["invalid_input", "unauthenticated", "forbidden", "conflict", "expired", "not_found"]);
+export function requestInterrupted(error: unknown): boolean {
+  const detail = (error as { detail?: { code?: unknown; audit_id?: unknown } } | null)?.detail;
+  if (!detail || typeof detail.code !== "string") return true;
+  return !REFUSALS.has(detail.code) && !/^http-4\d\d$/.test(String(detail.audit_id ?? ""));
+}
+
 /** The newest job per container resource id (jobs arrive newest first). */
 export function latestJobs(jobs: RestartJob[]): Map<string, RestartJob> {
   const latest = new Map<string, RestartJob>();

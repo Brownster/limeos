@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   actionStates, attentionReason, buildRows, counts, DEFAULT_VIEW, dockerSource, groupRows, imageLabel, jobBadge, latestJobs,
   lineCount, logNote, matchesFilter, matchesSearch, parseImage, parseView, primaryAction, serializeView, settledJobs,
-  sortRows, stacksWithRunning, stoppedNote, engineTruncation, visibleRows, MAX_ROWS, SEARCH_MAX, STOPPED_NOTE,
+  sortRows, stacksWithRunning, stoppedNote, engineTruncation, requestInterrupted, visibleRows, MAX_ROWS, SEARCH_MAX, STOPPED_NOTE,
 } from "../src/containers/container-model.ts";
 import { decodeContainerStorage, decodeLogs, DecodeError } from "../src/containers/container-client.ts";
 
@@ -257,4 +257,13 @@ test("decoders refuse what the host would never send", () => {
     variant((v) => { v.inventory.containers.push(structuredClone(v.inventory.containers[0])); }),
     variant((v) => { v.inventory.containers = Array(65).fill(v.inventory.containers[0]); }),
   ]) assert.throws(() => decodeContainerStorage(bad), DecodeError);
+});
+
+test("approve and queue failures: an interruption keeps the request, a definite refusal ends it", () => {
+  const envelope = (code, audit_id = "abc") => ({ detail: { code, message: "x", retry: false, audit_id } });
+  assert.equal(requestInterrupted(new TypeError("Failed to fetch")), true);
+  assert.equal(requestInterrupted(envelope("unavailable", "http-502")), true);
+  assert.equal(requestInterrupted(envelope("overloaded")), true);
+  for (const code of ["expired", "conflict", "forbidden", "invalid_input", "not_found", "unauthenticated"]) assert.equal(requestInterrupted(envelope(code)), false, code);
+  assert.equal(requestInterrupted(envelope("unavailable", "http-409")), false);
 });
