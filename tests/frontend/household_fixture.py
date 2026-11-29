@@ -442,12 +442,11 @@ class Household:
         self.mutations = []
         self.intercepts = {}
         self.held = []
-        # The observation stream: "refuse" (503, the default), "serve" (one
-        # snapshot per connection, then the server ends it, as the real 25 s
-        # rotation does, time-compressed by the SSE retry field), or an HTTP
-        # status to refuse with (429…).
+        # The observation stream: "refuse" (503, the default), "serve" (handed
+        # to `stream_server`, a real local SSE server framed like the core:
+        # sse_server.StreamServer), or an HTTP status to refuse with (429…).
         self.stream_mode = "refuse"
-        self.stream_retry_ms = 800
+        self.stream_server = None
         # An HTTP status /overview (and the stream) answers with instead of data: 401, 403.
         self.overview_status = None
         # The session a later sign-in returns (another principal); None keeps the current one.
@@ -629,8 +628,8 @@ class Household:
             route.fulfill(status=status, content_type="application/json",
                           body=json.dumps({"code": "unavailable", "message": "Stream refused by the fixture", "retry": True, "audit_id": "fixture-stream"}))
             return
-        body = f"retry: {self.stream_retry_ms}\nevent: snapshot\ndata: {json.dumps(self.current_overview())}\n\n"
-        route.fulfill(status=200, headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"}, body=body)
+        assert self.stream_server, "stream_mode 'serve' needs a stream_server (sse_server.StreamServer)"
+        self.stream_server.route(route)
 
     def release(self):
         """Answer every held request now."""

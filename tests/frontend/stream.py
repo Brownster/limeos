@@ -5,10 +5,14 @@
 # ///
 """The real observation-stream path against the household fixture.
 
-The fixture serves the stream as the core does, time-compressed: each
-connection carries one named `snapshot` event and then the server ends it
-(the core's 25 s rotation), and the SSE `retry` field brings the browser
-back in under a second. Checked: Live shown and held across rotations,
+The stream comes from a real local SSE server (sse_server.py) framed as
+the production core sends it: several `event: snapshot` / `id:` / `data:`
+events per connection, one every few seconds, no `retry:` field, and the
+server closes the connection after 25 s; the browser reconnects after its
+own default delay and sends Last-Event-ID. One check runs that real framing
+across a full rotation; the others use a time-compressed variant (short
+lifetime, 1 s interval, a `retry:`) to stay quick. Checked: Live shown and
+held across rotations,
 fallback to polling when the stream is refused (429), recovery, a hidden
 tab, 401 mid-session, 403 (no access, no more reads), a sign-out and
 sign-in as another principal, and the Containers order holding still while
@@ -30,6 +34,7 @@ from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser_checks import cdp_value, forbid_page_eval, texts  # noqa: E402
 from containers_fixture import ContainersHousehold  # noqa: E402
+from sse_server import StreamServer  # noqa: E402
 
 HOST = "limeos-stream.invalid"
 BASE = f"https://{HOST}"
@@ -41,8 +46,21 @@ HIDE = """(() => {
 })()"""
 
 
+def serve(fixture, real=False):
+    """Attach a stream server: the real framing, or the time-compressed variant."""
+    fixture.stream_mode = "serve"
+    fixture.stream_server = StreamServer(fixture.current_overview, lifetime=25.0, interval=3.0) if real \
+        else StreamServer(fixture.current_overview, lifetime=3.0, interval=1.0, retry=300)
+    SERVERS.append(fixture.stream_server)
+    return fixture.stream_server
+
+
+SERVERS = []
+
+
 def open_page(browser, problems, fixture, width=1440):
-    page = browser.new_page(viewport={"width": width, "height": 900})
+    # The stream server's certificate is a throwaway self-signed one.
+    page = browser.new_page(viewport={"width": width, "height": 900}, ignore_https_errors=True)
     forbid_page_eval(page)
     page.on("pageerror", lambda error: problems.append(f"pageerror: {error}"))
     page.on("console", lambda m: problems.append(f"console: {m.text}") if m.type == "error" and "Failed to load resource" not in m.text else None)
@@ -79,17 +97,35 @@ def until(page, predicate, seconds, what):
 
 
 def live_path(browser, checks, problems):
+    # The real framing: many snapshots per connection, no retry:, closed at 25 s;
+    # the browser's own reconnect delay must fall inside the Live grace.
     fixture = ContainersHousehold(HOST)
-    fixture.stream_mode = "serve"
+    real = serve(fixture, real=True)
+    page = open_page(browser, problems, fixture)
+    page.goto(f"{BASE}/")
+    expect(badge(page)).to_have_text("Live", timeout=10_000)
+    hold_badge(page, "Live", 33)
+    assert len(real.connections) >= 2, "the server-closed connection was not reopened"
+    first, second = real.connections[0], real.connections[1]
+    assert first["events"] >= 6, first  # one every 3 s over 25 s
+    assert second["last_event_id"] and second["last_event_id"].isdigit(), second  # harmless: the core accepts ≤ 20 digits
+    gap = second["started"] - first["started"] - real.lifetime
+    assert 0 <= gap < 15, f"reconnect took {gap:.1f} s"
+    assert count(fixture, "/api/v1/overview") <= 2, count(fixture, "/api/v1/overview")
+    checks.append(f"real stream framing: Live held across a server close at 25 s (browser reconnected after {gap:.1f} s, sending Last-Event-ID); no fallback GETs")
+    page.close()
+
+    # The time-compressed variant for the rest.
+    fixture = ContainersHousehold(HOST)
+    serve(fixture)
     page = open_page(browser, problems, fixture)
     page.goto(f"{BASE}/")
     expect(badge(page)).to_have_text("Live", timeout=10_000)
     streams = count(fixture, "/api/v1/observations/stream")
-    hold_badge(page, "Live", 6)
+    hold_badge(page, "Live", 8)
     rotations = count(fixture, "/api/v1/observations/stream") - streams
-    assert rotations >= 4, rotations
-    assert count(fixture, "/api/v1/overview") <= 2, count(fixture, "/api/v1/overview")
-    checks.append(f"stream: Live shown and held across {rotations} server-ended connections; no fallback GETs meanwhile")
+    assert rotations >= 2, rotations
+    checks.append(f"stream (compressed): Live held across {rotations} more server-ended connections")
 
     # Refused with 429: after the grace period the badge falls back to polling.
     fixture.stream_mode = 429
@@ -121,7 +157,7 @@ def live_path(browser, checks, problems):
 def access(browser, checks, problems):
     # 403 mid-session: no access, said once; no more reads or streams.
     fixture = ContainersHousehold(HOST)
-    fixture.stream_mode = "serve"
+    serve(fixture)
     page = open_page(browser, problems, fixture)
     page.goto(f"{BASE}/")
     expect(badge(page)).to_have_text("Live", timeout=10_000)
@@ -138,7 +174,7 @@ def access(browser, checks, problems):
 
     # 401 mid-session: signed out to the sign-in page.
     fixture = ContainersHousehold(HOST)
-    fixture.stream_mode = "serve"
+    serve(fixture)
     page = open_page(browser, problems, fixture)
     page.goto(f"{BASE}/containers")
     page.locator("a.container-name").first.wait_for()
@@ -170,7 +206,7 @@ def access(browser, checks, problems):
 
 def principals(browser, checks, problems):
     fixture = ContainersHousehold(HOST, role="operator")
-    fixture.stream_mode = "serve"
+    serve(fixture)
     page = open_page(browser, problems, fixture)
     page.goto(f"{BASE}/containers")
     page.locator("a.container-name").first.wait_for()
@@ -200,7 +236,7 @@ def principals(browser, checks, problems):
 
 def stable_order(browser, checks, problems):
     fixture = ContainersHousehold(HOST)
-    fixture.stream_mode = "serve"
+    serve(fixture)
     page = open_page(browser, problems, fixture)
     page.goto(f"{BASE}/containers?sort=cpu")
     page.locator("a.container-name").first.wait_for()
@@ -263,7 +299,13 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     checks, problems = [], []
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True, args=["--disable-dev-shm-usage"])
+        # The stream server listens on 127.0.0.1; Chrome's local-network-access
+        # checks would block a page's request rewritten to loopback, so they are
+        # off for this browser only (it serves nothing but the closed fixture).
+        browser = playwright.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True, args=[
+            "--disable-dev-shm-usage",
+            "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults",
+        ])
         try:
             for name, run in [("live_path", live_path), ("access", access), ("principals", principals), ("stable_order", stable_order), ("hidden_jobs", hidden_jobs)]:
                 if not args.only or name in args.only:
@@ -271,6 +313,8 @@ def main():
             assert not problems, problems
         finally:
             browser.close()
+            for server in SERVERS:
+                server.close()
     (args.output / "result.json").write_text(json.dumps({"checks": checks, "live_host_operations": 0}, indent=2) + "\n")
     print(f"Stream browser checks passed ({len(checks)}).")
 
