@@ -108,6 +108,16 @@ test("the host observer's stacks: grouping, counts and an out-of-date source", (
   assert.equal(media.running, 2); assert.equal(media.total, 3); assert.equal(media.unhealthy, 1);
   assert.equal(media.status.label, "Partly running");
   assert.equal(observedStacks(resources, false)[0].status.label, "Unknown");
+  // A service Compose recreated: the old record (missing, same name, same
+  // project) is superseded and doesn't make the project "Partly running".
+  const recreated = [
+    resource({ id: "stack:tools", kind: "stack", name: "tools" }),
+    resource({ id: "t1", name: "runner", parent: "stack:tools" }),
+    resource({ id: "t0", name: "runner", parent: "stack:tools", status: "missing" }),
+    resource({ id: "t2", name: "web", parent: "stack:tools" }),
+  ];
+  const [tools] = observedStacks(recreated, true);
+  assert.equal(tools.total, 2); assert.equal(tools.running, 2); assert.equal(tools.status.label, "Running");
   const sources = [{ source: "docker", state: "fresh", sampled_at: NOW - 10, max_age_seconds: 90, warnings: [] }];
   assert.equal(dockerFresh(sources, NOW), true);
   assert.equal(dockerFresh(sources, NOW + 200), false);

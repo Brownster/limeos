@@ -251,12 +251,15 @@ export function stoppedNote(r: Resource, runningStacks: Set<string>, siblingsKno
  * The overview keeps a container it no longer sees as "missing". When Compose
  * recreates a service the old container (old ID) goes missing while a new one
  * with the same name runs: that record is superseded, not a problem, and is
- * left out of lists, counts and attention. A missing container with no
- * successor of the same name stays (it may really be gone).
+ * left out of lists, counts and attention. The successor must have the same
+ * name and the same parent (the same Compose project, or both standalone): a
+ * missing container whose name lives on only in another project, or with no
+ * successor at all, stays (it may really be gone).
  */
-export function withoutSuperseded(resources: readonly Resource[]): Resource[] {
-  const live = new Set(resources.filter((r) => r.kind === "container" && r.status !== "missing").map((r) => r.name));
-  return resources.filter((r) => !(r.kind === "container" && r.status === "missing" && live.has(r.name)));
+export function withoutSuperseded<T extends Pick<Resource, "kind" | "status" | "name" | "parent">>(resources: readonly T[]): T[] {
+  const key = (r: T) => JSON.stringify([r.parent, r.name]);
+  const live = new Set(resources.filter((r) => r.kind === "container" && r.status !== "missing").map(key));
+  return resources.filter((r) => !(r.kind === "container" && r.status === "missing" && live.has(key(r))));
 }
 
 /** Stacks with at least one running member, from the whole list (not a filtered view). */

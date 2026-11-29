@@ -12,7 +12,7 @@
 import type {
   Freshness, Resource, StackInventory, StackJob, StackOmissionReason, StackReceipt, StackServiceView, StackView,
 } from "../../../contracts/generated/types";
-import { STOPPED_NOTE } from "../containers/container-model.ts";
+import { STOPPED_NOTE, withoutSuperseded } from "../containers/container-model.ts";
 
 export type Tone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
 
@@ -242,7 +242,8 @@ export interface ObservedStack {
  * Read-only: no registration, no actions. `fresh` is the docker source.
  */
 export function observedStacks(resources: readonly Resource[] | null | undefined, fresh: boolean): ObservedStack[] {
-  const all = resources ?? [];
+  // A recreated service's old record is superseded, as on Containers and the Overview.
+  const all = withoutSuperseded(resources ?? []);
   return all.filter((r) => r.kind === "stack").map((stack) => {
     const containers = all.filter((r) => r.kind === "container" && r.parent === stack.id).sort((a, b) => a.name.localeCompare(b.name));
     const running = containers.filter((c) => c.status === "running").length;

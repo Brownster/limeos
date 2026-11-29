@@ -284,3 +284,18 @@ test("a container Compose recreated: the old record (missing, same name) is supe
   assert.deepEqual(counts(rows), { all: 2, running: 1, stopped: 0, attention: 1, other: 0 });
   assert.equal(rows.find((r) => r.name === "gone").attention, "The host no longer reports it");
 });
+
+test("a missing container is superseded only by one of the same name in the same project", () => {
+  const all = [
+    container(1, "db", "running", "media"),
+    container(2, "db", "missing", "chat"), // the name lives on only in another project
+    container(3, "tool", "running", null),
+    container(4, "tool", "missing", "media"), // standalone successor, project record
+    container(5, "cron", "running", "media"),
+    container(6, "cron", "missing", null), // project successor, standalone record
+    container(7, "solo", "running", null),
+    container(8, "solo", "missing", null), // both standalone: superseded
+  ];
+  assert.deepEqual(withoutSuperseded(all).map((r) => r.identity), [1, 2, 3, 4, 5, 6, 7].map((n) => all[n - 1].identity));
+  assert.equal(buildRows(all, [], true).find((r) => r.resource === all[1]).attention, "The host no longer reports it");
+});
