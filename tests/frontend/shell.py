@@ -144,11 +144,12 @@ def desktop_checks(browser, checks, problems, screens):
     tooltip.wait_for()
     assert "CPU" in tooltip.inner_text() and "Memory" in tooltip.inner_text()
     page.mouse.move(0, 0)
-    plot.focus()
-    page.keyboard.press("ArrowLeft")
-    live = page.get_by_test_id("history-chart-cpu_percent").locator('[aria-live="polite"]')
-    assert "CPU" in live.inner_text(), live.inner_text()
-    assert "average" in plot.get_attribute("aria-label")
+    # The drawing is decorative; the summary table is the accessible path.
+    assert plot.get_attribute("aria-hidden") == "true" and plot.get_attribute("tabindex") is None
+    summary = page.get_by_test_id("history-chart-cpu_percent").locator("xpath=..").locator("table.chart-summary")
+    head = summary.locator("thead").text_content()
+    assert "Latest" in head and "Now" not in head, head
+    assert page.get_by_text("History has stopped").count() == 0
     before = [c for c in fixture.calls if c[0] == "/api/v1/system/history"]
     page.get_by_role("group", name="History range").get_by_role("button", name="7d").click()
     page.get_by_text("168 samples", exact=False).wait_for()
@@ -156,7 +157,11 @@ def desktop_checks(browser, checks, problems, screens):
     assert len([c for c in fixture.calls if c[0] == "/api/v1/system/history"]) == len(before) + 1
     page.get_by_text("Show the numbers").click()
     page.get_by_role("region", name="History values").wait_for()
-    checks.append("history charts: gaps, pointer tooltip, keyboard readout, ranges and table")
+    fixture.history_lag = 3 * 3600
+    page.get_by_role("group", name="History range").get_by_role("button", name="24h").click()
+    page.get_by_text("History has stopped").wait_for()
+    fixture.history_lag = 0
+    checks.append("history charts: gaps, pointer tooltip, latest sample by its time, stopped history said, ranges and table")
 
     # Stale sources never read as healthy.
     fixture.stale_docker = True

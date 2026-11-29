@@ -56,14 +56,16 @@ export function seriesPaths(points: MetricPoint[], key: SeriesKey, domain: [numb
   return paths;
 }
 
-export interface SeriesSummary { current: number | null; min: number | null; average: number | null; max: number | null }
+/** `current` is the latest sample's value and `currentAt` its time: not "now". */
+export interface SeriesSummary { current: number | null; currentAt: number | null; min: number | null; average: number | null; max: number | null }
 
 export function summarize(points: MetricPoint[], key: SeriesKey): SeriesSummary {
   const values = points.map((p) => p[key]).filter(finite);
-  if (values.length === 0) return { current: null, min: null, average: null, max: null };
+  if (values.length === 0) return { current: null, currentAt: null, min: null, average: null, max: null };
   const latest = [...points].reverse().find((p) => finite(p[key]));
   return {
     current: latest ? (latest[key] as number) : null,
+    currentAt: latest ? latest.at : null,
     min: Math.min(...values),
     max: Math.max(...values),
     average: values.reduce((a, b) => a + b, 0) / values.length,
@@ -87,6 +89,16 @@ export function nearestIndex(points: MetricPoint[], ratio: number, span: TimeSpa
   let best = 0;
   for (let i = 1; i < points.length; i++) if (Math.abs(points[i].at - at) < Math.abs(points[best].at - at)) best = i;
   return best;
+}
+
+/**
+ * Whether a history has stopped: its newest sample is older than two
+ * buckets (plus a minute's grace) before `now`. Null when there are no samples.
+ */
+export function historyStale(points: MetricPoint[], bucketSeconds: number, now: number): boolean | null {
+  const last = points.at(-1)?.at;
+  if (last === undefined) return null;
+  return now - last > bucketSeconds * 2 + 60;
 }
 
 /** Three time labels: start, middle, end. */

@@ -414,6 +414,7 @@
 }
 .chart-summary thead th { border-top: 0; }
 .chart-summary th:first-child { text-align: left; }
+.chart-latest-at { display: block; font-size: var(--text-2xs); text-transform: none; letter-spacing: 0; color: var(--dim); }
 .chart-summary tbody th { font-weight: 500; color: var(--text); }
 .chart-summary tbody tr:hover { background: transparent; }
 .chart-wide .chart { grid-template-rows: 140px 1.5rem; }

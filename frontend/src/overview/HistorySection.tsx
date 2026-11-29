@@ -8,6 +8,8 @@ import { api, ApiError } from "../api";
 import { HistoryTable } from "../ObservationView";
 import { StateMessage } from "../ui/primitives";
 import { HistoryChart } from "./HistoryChart";
+import { historyStale } from "./chart-model";
+import { formatAge } from "../ui/format";
 
 const ranges: { value: HistoryRange; label: string; long: string }[] = [
   { value: "24h", label: "24h", long: "24 hours" },
@@ -37,6 +39,8 @@ export function HistorySection({ refreshKey, expired }: { refreshKey: number; ex
     return () => { active = false; };
   }, [range, refreshKey, attempt, expired]);
   const shown = history && (history.range ?? range) === range ? history : null;
+  const stopped = shown ? historyStale(shown.points, shown.bucket_seconds, Date.now() / 1000) : null;
+  const lastAt = shown?.points.at(-1)?.at ?? null;
   const minutes = shown ? shown.bucket_seconds / 60 : null;
   return (
     <section className="history" aria-labelledby="history-title">
@@ -53,6 +57,11 @@ export function HistorySection({ refreshKey, expired }: { refreshKey: number; ex
           ))}
         </div>
       </div>
+      {stopped && lastAt !== null && (
+        <StateMessage kind="unavailable" compact title="History has stopped">
+          The newest sample is from {new Date(lastAt * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} ({formatAge(lastAt)}). The "Latest" figures below are from then, not now.
+        </StateMessage>
+      )}
       {error ? (
         <StateMessage kind="error" error={error} subject="Performance history" onRetry={() => setAttempt((a) => a + 1)} />
       ) : !shown ? (

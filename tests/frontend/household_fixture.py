@@ -166,8 +166,9 @@ def overview(now=None, stale_docker=False, stale_host=False, docker_warnings=())
     }
 
 
-def history(range_="24h", now=None):
-    now = int(now or time.time())
+def history(range_="24h", now=None, lag=0):
+    """`lag` seconds: the newest sample is that old (a history that stopped)."""
+    now = int(now or time.time()) - lag
     bucket = {"24h": 300, "7d": 3600, "30d": 4 * 3600}[range_]
     span = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}[range_]
     start = now - span
@@ -437,6 +438,7 @@ class Household:
         self.stale_host = False
         # e.g. the Engine reader's cap: "The Engine holds 80 containers; the first 64 are shown, …"
         self.docker_warnings = []
+        self.history_lag = 0
         self.overview_down = False
         # Stack inventory: "household" (default), "wire" (the Rust-bound
         # fixture), "reader_down" or "error".
@@ -488,7 +490,7 @@ class Household:
                 "audit_id": "fixture-stream",
             }
         if path == "/api/v1/system/history":
-            return 200, history(query.get("range", ["24h"])[0])
+            return 200, history(query.get("range", ["24h"])[0], lag=self.history_lag)
         if path == "/api/v1/deployment/stacks":
             if self.stacks_mode == "error":
                 return 503, {

@@ -7,7 +7,7 @@ import { describeError } from "../src/ui/error-copy.ts";
 import { containerHref, stackAnchor, stackHref } from "../src/app/links.ts";
 import { parseView } from "../src/containers/container-model.ts";
 import { formatBytes, formatDuration, formatPercent, formatCelsius, formatAge, formatLoad } from "../src/ui/format.ts";
-import { seriesPaths, summarize, domainFor, nearestIndex, timeSpan, xFor, yFor, axisTimes } from "../src/overview/chart-model.ts";
+import { seriesPaths, summarize, domainFor, nearestIndex, timeSpan, xFor, yFor, axisTimes, historyStale } from "../src/overview/chart-model.ts";
 
 const NOW = 1_800_000_000;
 const fresh = (source) => ({ source, state: "fresh", sampled_at: NOW - 5, max_age_seconds: 90, warnings: [] });
@@ -205,9 +205,13 @@ test("chart scaling: time axis, clamped values and broken lines over unknown tim
 });
 
 test("chart summaries, domains and the nearest sample", () => {
-  assert.deepEqual(summarize([pt(0, 10), pt(1, null), pt(2, 30)], "cpu_percent"), { current: 30, min: 10, max: 30, average: 20 });
-  assert.equal(summarize([pt(0, 10), pt(1, null)], "cpu_percent").current, 10);
-  assert.deepEqual(summarize([pt(0, null)], "cpu_percent"), { current: null, min: null, average: null, max: null });
+  // "Latest" is the newest sample with its time, never "now".
+  assert.deepEqual(summarize([pt(0, 10), pt(1, null), pt(2, 30)], "cpu_percent"), { current: 30, currentAt: 2, min: 10, max: 30, average: 20 });
+  assert.deepEqual([summarize([pt(0, 10), pt(1, null)], "cpu_percent").current, summarize([pt(0, 10), pt(1, null)], "cpu_percent").currentAt], [10, 0]);
+  assert.deepEqual(summarize([pt(0, null)], "cpu_percent"), { current: null, currentAt: null, min: null, average: null, max: null });
+  assert.equal(historyStale([pt(1000, 1)], 300, 1000 + 600 + 60), false);
+  assert.equal(historyStale([pt(1000, 1)], 300, 1000 + 600 + 61), true);
+  assert.equal(historyStale([], 300, 0), null);
   assert.deepEqual(domainFor("cpu_percent", []), [0, 100]);
   assert.deepEqual(domainFor("temperature_celsius", [pt(0, 1, 46), pt(1, 1, 59)]), [40, 70]);
   assert.deepEqual(domainFor("temperature_celsius", [pt(0, 1, 52), pt(1, 1, 54)]), [40, 70]);

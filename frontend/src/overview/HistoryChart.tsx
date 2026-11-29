@@ -1,10 +1,14 @@
 /**
  * A dependency-free SVG line chart, ported from the previous app's
- * performance history: gridlines, one or two series, a pointer/keyboard
- * cursor with a tooltip, and a now/min/avg/max summary. Series differ by
- * line style as well as colour, and the legend names them.
+ * performance history: gridlines, one or two series, a pointer cursor with a
+ * tooltip, and a latest/min/avg/max summary. Series differ by line style as
+ * well as colour, and the legend names them.
+ *
+ * Accessibility: the drawing is decorative (aria-hidden) and takes no focus.
+ * The accessible path is the summary table under each chart and the full
+ * "Show the numbers" table, which carry every value the drawing shows.
  */
-import { useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useState, type PointerEvent } from "react";
 import type { HistoryRange, MetricHistory } from "../../../contracts/generated/types";
 import { Icon, type IconName } from "../ui/icons";
 import { Card, CardTitle } from "../ui/primitives";
@@ -36,29 +40,17 @@ export function HistoryChart({ title, icon, history, range, series, unit }: {
 }) {
   const points = history.points;
   const [active, setActive] = useState<number | null>(null);
-  const [keyboard, setKeyboard] = useState(false);
   const span = timeSpan(points, history.from, history.to);
   const domain = domainFor(series[0].key, points);
   const point = active === null ? null : points[active] ?? null;
   const ratio = point ? xFor(point.at, span, 1) : 0;
   const summaries = series.map((s) => ({ ...s, summary: summarize(points, s.key) }));
-  const description = `${title} over ${rangeWords[range]}. ` + summaries
-    .map((s) => `${s.label}: now ${format(s.summary.current, unit)}, average ${format(s.summary.average, unit)}, highest ${format(s.summary.max, unit)}`)
-    .join(". ") + ". Use the left and right arrow keys to read individual samples.";
+  const latestAt = summaries.map((s) => s.summary.currentAt).filter((at): at is number => at !== null).sort((a, b) => b - a)[0] ?? null;
 
   const move = (event: PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
-    setKeyboard(false);
     setActive(nearestIndex(points, (event.clientX - bounds.left) / Math.max(bounds.width, 1), span));
   };
-  const key = (event: KeyboardEvent<SVGSVGElement>) => {
-    const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : event.key === "Home" ? -points.length : event.key === "End" ? points.length : 0;
-    if (!step) return;
-    event.preventDefault();
-    setKeyboard(true);
-    setActive((current) => Math.min(points.length - 1, Math.max(0, (current ?? points.length - 1) + step)));
-  };
-  const readout = point ? `${tooltipTime(point.at)}: ${series.map((s) => `${s.label} ${format(point[s.key], unit)}`).join(", ")}` : "";
 
   return (
     <Card as="section" className="chart-card" aria-label={title}>
@@ -72,9 +64,8 @@ export function HistoryChart({ title, icon, history, range, series, unit }: {
           <span>{domain[1]}{unit}</span><span>{(domain[0] + domain[1]) / 2}{unit}</span><span>{domain[0]}{unit}</span>
         </div>
         <div className="chart-plot">
-          <svg viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label={description} tabIndex={0}
-            onPointerMove={move} onPointerDown={move} onPointerLeave={() => setActive(null)} onKeyDown={key}
-            onFocus={() => { setKeyboard(true); setActive(points.length - 1); }} onBlur={() => setActive(null)}>
+          <svg viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} preserveAspectRatio="none" aria-hidden="true" focusable="false"
+            onPointerMove={move} onPointerDown={move} onPointerLeave={() => setActive(null)}>
             {[0, 0.25, 0.5, 0.75, 1].map((r) => (
               <line key={r} className="chart-grid" x1={0} x2={CHART_WIDTH} y1={r * CHART_HEIGHT} y2={r * CHART_HEIGHT} vectorEffect="non-scaling-stroke" />
             ))}
@@ -91,7 +82,6 @@ export function HistoryChart({ title, icon, history, range, series, unit }: {
               ))}
             </div>
           )}
-          <p className="sr-only" aria-live="polite">{keyboard ? readout : ""}</p>
         </div>
         <span aria-hidden="true" />
         <div className="chart-x" aria-hidden="true">
@@ -100,7 +90,7 @@ export function HistoryChart({ title, icon, history, range, series, unit }: {
       </div>
       <table className="chart-summary">
         <caption className="sr-only">{title} summary for {rangeWords[range]}</caption>
-        <thead><tr><th scope="col">Series</th><th scope="col">Now</th><th scope="col">Min</th><th scope="col">Avg</th><th scope="col">Max</th></tr></thead>
+        <thead><tr><th scope="col">Series</th><th scope="col">{latestAt === null ? "Latest" : <>Latest <span className="chart-latest-at">{tooltipTime(latestAt)}</span></>}</th><th scope="col">Min</th><th scope="col">Avg</th><th scope="col">Max</th></tr></thead>
         <tbody>
           {summaries.map((s) => (
             <tr key={s.key}>
