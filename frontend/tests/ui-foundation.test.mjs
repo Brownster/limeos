@@ -6,7 +6,7 @@ import { healthSummary, metricTone, metricBarValue, workloadCounts, thresholds }
 import { describeError } from "../src/ui/error-copy.ts";
 import { containerHref, stackAnchor, stackHref } from "../src/app/links.ts";
 import { parseView } from "../src/containers/container-model.ts";
-import { decodeOverview, OverviewDecodeError } from "../src/app/overview-decoder.ts";
+import { decodeHistory, decodeOverview, OverviewDecodeError } from "../src/app/overview-decoder.ts";
 import { formatBytes, formatDuration, formatPercent, formatCelsius, formatAge, formatLoad } from "../src/ui/format.ts";
 import { seriesPaths, summarize, domainFor, nearestIndex, timeSpan, xFor, yFor, axisTimes, historyStale } from "../src/overview/chart-model.ts";
 
@@ -254,4 +254,29 @@ test("overview decoder: the contract's fields with their types; a wrong shape na
   fails({ ...good, resources: [{ ...good.resources[0], kind: "vm" }] }, "overview.resources[0].kind");
   fails({ ...good, resources: [{ ...good.resources[0], cpu_percent: Infinity }] }, "overview.resources[0].cpu_percent");
   assert.equal(decodeOverview({ ...good, host: null }).host, null);
+});
+
+test("health: a recreated container's old missing record raises nothing", () => {
+  const web = (status, n) => resource({ id: `container:${n}`, name: "web", status, parent: "stack:media" });
+  const summary = healthSummary(overview({ resources: [web("running", 1), web("missing", 2)] }), NOW);
+  assert.equal(summary.state, "healthy", summary.issues.map((i) => i.label).join("; "));
+  assert.equal(workloadCounts([web("running", 1), web("missing", 2)]).containers.total, 1);
+});
+
+test("health: an informational storage warning is not a gap", () => {
+  const warn = (warning) => overview({ sources: overview().sources.map((s) => (s.source === "storage" ? { ...s, warnings: [warning] } : s)) });
+  assert.equal(healthSummary(warn("sdx1 is mounted at 3 paths; the shortest is shown"), NOW).state, "healthy");
+  assert.equal(healthSummary(warn("2 more devices are mounted at several paths"), NOW).state, "healthy");
+  assert.equal(healthSummary(warn("Storage inventory exceeds 64 devices or nesting depth 8; some devices are omitted"), NOW).state, "unknown");
+});
+
+test("history decoder: the contract's fields; a wrong shape names the field", () => {
+  const good = { range: "24h", from: 1, to: 2, bucket_seconds: 300, legacy_history: "x", points: [{ at: 1, cpu_percent: 1, memory_percent: null, temperature_celsius: 50, disk_percent: 30 }] };
+  assert.deepEqual(decodeHistory(good), good);
+  const fails = (value, field) => assert.throws(() => decodeHistory(value), (e) => e instanceof OverviewDecodeError && e.field === field, field);
+  fails({ ...good, range: "1y" }, "history.range");
+  fails({ ...good, bucket_seconds: 0 }, "history.bucket_seconds");
+  fails({ ...good, points: [{ ...good.points[0], cpu_percent: "1" }] }, "history.points[0].cpu_percent");
+  const { range, ...noRange } = good;
+  fails(noRange, "history.range");
 });

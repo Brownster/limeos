@@ -5,7 +5,7 @@
  * not define are ignored (a newer core may add some). A failure names the
  * field, so the page can say what could not be read. Pure; unit tested.
  */
-import type { Freshness, HostMetrics, Overview, Resource } from "../../../contracts/generated/types";
+import type { Freshness, HostMetrics, MetricHistory, MetricPoint, Overview, Resource } from "../../../contracts/generated/types";
 
 export class OverviewDecodeError extends Error {
   readonly field: string;
@@ -83,5 +83,28 @@ export function decodeOverview(value: unknown): Overview {
     host: host(has(o, "host", "overview"), "overview.host"),
     sources: (sources as unknown[]).map((s, i) => source(s, `overview.sources[${i}]`)),
     resources: (resources as unknown[]).map((r, i) => resource(r, `overview.resources[${i}]`)),
+  };
+}
+
+const RANGES = new Set(["24h", "7d", "30d"]);
+const MAX_POINTS = 10_000;
+
+/** GET /system/history, strictly: the chart and its table read every field. */
+export function decodeHistory(value: unknown): MetricHistory {
+  const o = object(value, "history");
+  const points = has(o, "points", "history");
+  if (!Array.isArray(points) || points.length > MAX_POINTS) fail("history.points", `expected a list of at most ${MAX_POINTS}`);
+  return {
+    range: oneOf(has(o, "range", "history"), RANGES, "history.range"),
+    from: finite(has(o, "from", "history"), "history.from", 0),
+    to: finite(has(o, "to", "history"), "history.to", 0),
+    bucket_seconds: finite(has(o, "bucket_seconds", "history"), "history.bucket_seconds", 1),
+    legacy_history: text(has(o, "legacy_history", "history"), "history.legacy_history", 4096),
+    points: (points as unknown[]).map((p, i): MetricPoint => {
+      const field = `history.points[${i}]`;
+      const q = object(p, field);
+      const n = (key: string) => maybeNumber(has(q, key, field), `${field}.${key}`);
+      return { at: finite(has(q, "at", field), `${field}.at`, 0), cpu_percent: n("cpu_percent"), memory_percent: n("memory_percent"), temperature_celsius: n("temperature_celsius"), disk_percent: n("disk_percent") };
+    }),
   };
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   actionStates, attentionReason, buildRows, counts, DEFAULT_VIEW, dockerSource, groupRows, imageLabel, jobBadge, latestJobs,
   lineCount, logNote, matchesFilter, matchesSearch, parseImage, parseView, primaryAction, serializeView, settledJobs,
-  sortRows, stacksWithRunning, stoppedNote, engineTruncation, requestInterrupted, stableOrder, visibleRows, MAX_ROWS, SEARCH_MAX, STOPPED_NOTE,
+  sortRows, stacksWithRunning, stoppedNote, engineTruncation, requestInterrupted, stableOrder, withoutSuperseded, visibleRows, MAX_ROWS, SEARCH_MAX, STOPPED_NOTE,
 } from "../src/containers/container-model.ts";
 import { decodeContainerStorage, decodeLogs, DecodeError } from "../src/containers/container-client.ts";
 
@@ -274,4 +274,13 @@ test("a held order: rows keep their previous places, new ones follow, gone ones 
   const previous = [rows[2].resource.id, rows[0].resource.id, "container:gone"];
   assert.deepEqual(ids(stableOrder(rows, previous)), ["c", "a", "b"]);
   assert.deepEqual(ids(stableOrder(rows, [])), ["a", "b", "c"]);
+});
+
+test("a container Compose recreated: the old record (missing, same name) is superseded, not a problem", () => {
+  const all = [container(1, "web", "running", "media"), container(2, "web", "missing", "media"), container(3, "gone", "missing", "media")];
+  assert.deepEqual(withoutSuperseded(all).map((r) => r.identity), [all[0].identity, all[2].identity]);
+  const rows = buildRows(all, [], true);
+  assert.deepEqual(rows.map((r) => r.name), ["web", "gone"]);
+  assert.deepEqual(counts(rows), { all: 2, running: 1, stopped: 0, attention: 1, other: 0 });
+  assert.equal(rows.find((r) => r.name === "gone").attention, "The host no longer reports it");
 });

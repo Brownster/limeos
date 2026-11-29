@@ -107,7 +107,10 @@ def main():
                         "sources": [],
                     }
                 elif path.endswith("/system/history"):
-                    data = {
+                    data = {  # the full MetricHistory shape: history is decoded strictly
+                        "range": "24h",
+                        "from": int(time.time()) - 86400,
+                        "to": int(time.time()),
                         "points": [],
                         "bucket_seconds": 60,
                         "legacy_history": "No imported history",

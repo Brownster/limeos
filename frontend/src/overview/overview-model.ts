@@ -8,7 +8,7 @@
  */
 import type { Freshness, Overview, Resource } from "../../../contracts/generated/types";
 import { containerHref, stackHref } from "../app/links.ts";
-import { attentionReason, buildRows, counts as containerCounts, engineTruncation } from "../containers/container-model.ts";
+import { attentionReason, buildRows, counts as containerCounts, engineTruncation, withoutSuperseded } from "../containers/container-model.ts";
 
 export type MetricTone = "success" | "warning" | "danger" | "neutral";
 export type MetricKey = "cpu" | "memory" | "disk" | "temperature";
@@ -64,6 +64,18 @@ export function sourceReading(sources: readonly Freshness[], name: string, now: 
   return { state: source.state === "fresh" ? (old ? "stale" : "fresh") : source.state, sampledAt: source.sampled_at, warnings: source.warnings };
 }
 
+/**
+ * Source warnings that describe what was read rather than a gap in it (the
+ * storage reader's "sdx1 is mounted at 3 paths; the shortest is shown").
+ * They are shown where they belong (Storage, the sources list) but do not make
+ * the health summary partial; every other warning does. Worded as
+ * crates/observations/src/probes.rs writes them.
+ */
+const INFORMATIONAL = [/ is mounted at \d+ paths; the shortest is shown$/, /^\d+ more devices are mounted at several paths$/];
+export function informationalWarning(warning: string): boolean {
+  return INFORMATIONAL.some((pattern) => pattern.test(warning));
+}
+
 export interface WorkloadCounts {
   /** By the Containers page's rules (containers/container-model.ts): attention may overlap running. */
   containers: { total: number; running: number; stopped: number; attention: number; other: number };
@@ -77,7 +89,7 @@ export function containerUnhealthy(r: Resource): boolean {
 
 /** Containers needing attention, with the reason: the one rule (attentionReason). */
 export function containersNeedingAttention(resources: Resource[]): { resource: Resource; reason: string }[] {
-  return resources
+  return withoutSuperseded(resources)
     .filter((r) => r.kind === "container")
     .map((resource) => ({ resource, reason: attentionReason(resource) }))
     .filter((row): row is { resource: Resource; reason: string } => row.reason !== null);
@@ -148,7 +160,7 @@ export function healthSummary(overview: Overview | null, now: number, readFailed
   }
   const dockerCurrent = docker.state === "fresh";
   const attention = new Map(containersNeedingAttention(overview.resources).map((row) => [row.resource.id, row.reason]));
-  for (const r of overview.resources) {
+  for (const r of withoutSuperseded(overview.resources)) {
     if (r.status === "missing") {
       const storage = r.kind === "disk" || r.kind === "partition" || r.kind === "pool";
       issues.push({ id: `missing:${r.id}`, tone: storage ? "danger" : "warning", path: storage ? "/storage" : r.kind === "stack" ? stackHref(r.name) : containerHref(r.name), label: `${r.name} (${r.kind}) is missing` });
@@ -174,9 +186,10 @@ export function healthSummary(overview: Overview | null, now: number, readFailed
     const reading = sourceReading(overview.sources, name, now);
     const label = sourceIssue(name, reading);
     if (label) issues.push({ id: `source:${name}`, tone: "neutral", path: "/", label });
-    // Any warning on a source makes the picture partial, and is shown as written.
+    // A warning that marks a gap makes the picture partial, and is shown as written.
     reading.warnings.forEach((warning, i) => {
       if (name === "docker" && engineTruncation([warning]).truncated) return;
+      if (informationalWarning(warning)) return;
       issues.push({ id: `warning:${name}:${i}`, tone: "neutral", path: name === "docker" ? "/containers" : name === "host" ? "/" : "/storage", label: `${name}: ${warning}` });
     });
   }

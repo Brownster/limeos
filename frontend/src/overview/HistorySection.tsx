@@ -8,6 +8,7 @@ import { api, ApiError } from "../api";
 import { HistoryTable } from "../ObservationView";
 import { StateMessage } from "../ui/primitives";
 import { HistoryChart } from "./HistoryChart";
+import { decodeHistory } from "../app/overview-decoder";
 import { historyStale } from "./chart-model";
 import { formatAge } from "../ui/format";
 
@@ -29,6 +30,7 @@ export function HistorySection({ refreshKey, expired }: { refreshKey: number; ex
     setError(null);
     void api
       .history(range)
+      .then(decodeHistory)
       .then((next) => { if (active) setHistory(next); })
       .catch((e: unknown) => {
         if (!active) return;

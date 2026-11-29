@@ -247,6 +247,18 @@ export function stoppedNote(r: Resource, runningStacks: Set<string>, siblingsKno
   return stack && runningStacks.has(stack) ? STOPPED_NOTE : null;
 }
 
+/**
+ * The overview keeps a container it no longer sees as "missing". When Compose
+ * recreates a service the old container (old ID) goes missing while a new one
+ * with the same name runs: that record is superseded, not a problem, and is
+ * left out of lists, counts and attention. A missing container with no
+ * successor of the same name stays (it may really be gone).
+ */
+export function withoutSuperseded(resources: readonly Resource[]): Resource[] {
+  const live = new Set(resources.filter((r) => r.kind === "container" && r.status !== "missing").map((r) => r.name));
+  return resources.filter((r) => !(r.kind === "container" && r.status === "missing" && live.has(r.name)));
+}
+
 /** Stacks with at least one running member, from the whole list (not a filtered view). */
 export function stacksWithRunning(containers: Resource[]): Set<string> {
   const result = new Set<string>();
@@ -281,7 +293,7 @@ const finite = (value: number | null | undefined): value is number => typeof val
  * complete and current, which the stopped-beside-running note needs.
  */
 export function buildRows(resources: Resource[], jobs: RestartJob[], current: boolean, siblingsKnown = current): Row[] {
-  const containers = resources.filter((r) => r.kind === "container");
+  const containers = withoutSuperseded(resources).filter((r) => r.kind === "container");
   const running = stacksWithRunning(containers);
   const latest = latestJobs(jobs);
   return containers.map((resource) => {
